@@ -1,6 +1,7 @@
 import { Math as CesiumMath } from "cesium";
 import type { FlyController } from "../camera/FlyController";
 import { FLY, TIME_ZONE } from "../config";
+import type { DriveState } from "../vehicle/CarController";
 
 /**
  * On-screen flight readouts: lat/lon, altitude (m, WGS84 ellipsoid),
@@ -20,6 +21,12 @@ export class Hud {
   private readonly cruiseEl: HTMLElement;
   private readonly clockEl: HTMLElement;
   private readonly hintEl: HTMLElement;
+  private readonly roadEl: HTMLElement;
+  private readonly driveSpdEl: HTMLElement;
+  private readonly limitEl: HTMLElement;
+  private readonly signEl: HTMLElement;
+  private readonly speedingEl: HTMLElement;
+  private driving = false;
 
   constructor(root: HTMLElement, fly: FlyController, timeZone = TIME_ZONE) {
     this.root = root;
@@ -33,14 +40,21 @@ export class Hud {
         <div><dt>lat</dt><dd data-hud="lat">—</dd></div>
         <div><dt>lon</dt><dd data-hud="lon">—</dd></div>
         <div><dt>alt</dt><dd data-hud="alt">—</dd></div>
-        <div><dt>spd</dt><dd data-hud="spd">—</dd></div>
-        <div><dt>cruise</dt><dd data-hud="cruise">—</dd></div>
+        <div data-hud="spd-row"><dt>spd</dt><dd data-hud="spd">—</dd></div>
+        <div data-hud="cruise-row"><dt>cruise</dt><dd data-hud="cruise">—</dd></div>
+        <div class="hud__drive-row" data-hud="drive-spd-row" hidden><dt>spd</dt><dd data-hud="drive-spd">—</dd></div>
+        <div class="hud__drive-row" data-hud="road-row" hidden><dt>road</dt><dd data-hud="road">—</dd></div>
         <div><dt>time</dt><dd data-hud="clock">—</dd></div>
       </dl>
       <p class="hud__hint" data-hud="hint">
         WASD move · Q/E down/up · drag look<br />
-        Shift boost · scroll speed
+        Shift boost · scroll speed · F enter car
       </p>
+      <div class="speed-sign" data-hud="sign" hidden>
+        <div class="speed-sign__label">SPEED LIMIT</div>
+        <div class="speed-sign__value" data-hud="limit">—</div>
+      </div>
+      <div class="speeding" data-hud="speeding" hidden>SPEEDING</div>
     `;
 
     this.latEl = this.must("lat");
@@ -50,15 +64,55 @@ export class Hud {
     this.cruiseEl = this.must("cruise");
     this.clockEl = this.must("clock");
     this.hintEl = this.must("hint");
+    this.roadEl = this.must("road");
+    this.driveSpdEl = this.must("drive-spd");
+    this.limitEl = this.must("limit");
+    this.signEl = this.must("sign");
+    this.speedingEl = this.must("speeding");
+    // Keep these out of the HUD panel: backdrop-filter would otherwise
+    // turn position:fixed into a panel-local containing block.
+    document.body.append(this.signEl, this.speedingEl);
 
     this.tick = this.tick.bind(this);
     this.rafId = requestAnimationFrame(this.tick);
   }
 
   setFreeMapHints(enabled: boolean): void {
-    this.hintEl.innerHTML = enabled
-      ? "WASD move · Q/E down/up · drag look<br />Shift boost · scroll speed · M imagery"
-      : "WASD move · Q/E down/up · drag look<br />Shift boost · scroll speed";
+    this.hintEl.innerHTML = this.driving
+      ? "WASD / arrows drive · Space handbrake<br />C camera · F exit car · M imagery"
+      : enabled
+        ? "WASD move · Q/E down/up · drag look<br />Shift boost · scroll speed · F enter car · M imagery"
+        : "WASD move · Q/E down/up · drag look<br />Shift boost · scroll speed · F enter car";
+  }
+
+  setDriving(driving: boolean): void {
+    this.driving = driving;
+    this.root.classList.toggle("hud--driving", driving);
+    const driveSpdRow = this.root.querySelector("[data-hud=drive-spd-row]");
+    const roadRow = this.root.querySelector("[data-hud=road-row]");
+    const spdRow = this.root.querySelector("[data-hud=spd-row]");
+    const cruiseRow = this.root.querySelector("[data-hud=cruise-row]");
+    if (driveSpdRow instanceof HTMLElement) driveSpdRow.hidden = !driving;
+    if (roadRow instanceof HTMLElement) roadRow.hidden = !driving;
+    if (spdRow instanceof HTMLElement) spdRow.hidden = driving;
+    if (cruiseRow instanceof HTMLElement) cruiseRow.hidden = driving;
+    this.signEl.hidden = !driving;
+    if (!driving) this.speedingEl.hidden = true;
+    this.setFreeMapHints(true);
+  }
+
+  setDriveState(state: DriveState): void {
+    if (!state.driving) return;
+    this.driveSpdEl.textContent = `${state.speedMph.toFixed(0)} mph`;
+    this.roadEl.textContent = state.roadName;
+    if (state.speedLimitMph !== undefined) {
+      this.signEl.hidden = false;
+      this.limitEl.textContent = String(state.speedLimitMph);
+    } else {
+      this.signEl.hidden = true;
+    }
+    this.speedingEl.hidden = !state.speeding;
+    this.signEl.classList.toggle("speed-sign--over", state.speeding);
   }
 
   destroy(): void {

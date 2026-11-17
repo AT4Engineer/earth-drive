@@ -102,3 +102,70 @@ body {
 #mode-badge[hidden] {
   display: none;
 }
+
+.hud__drive-row dd {
+  text-transform: none;
+}
+
+.hud--driving .hud__stats [data-hud="drive-spd"] {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.speed-sign {
+  position: fixed;
+  top: 52px;
+  right: 16px;
+  z-index: 12;
+  width: 110px;
+  padding: 8px 8px 10px;
+  background: #f4f4f4;
+  color: #111;
+  border: 4px solid #111;
+  border-radius: 6px;
+  text-align: center;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  font-family: "Helvetica Neue", Arial, sans-serif;
+}
+
+.speed-sign[hidden],
+.speeding[hidden] {
+  display: none;
+}
+
+.speed-sign__label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+}
+
+.speed-sign__value {
+  margin-top: 2px;
+  font-size: 48px;
+  font-weight: 800;
+  line-height: 0.95;
+}
+
+.speed-sign--over {
+  background: #ffd84d;
+  border-color: #8a1600;
+}
+
+.speeding {
+  position: fixed;
+  top: 180px;
+  right: 16px;
+  z-index: 12;
+  padding: 6px 10px;
+  background: #c1121f;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  border-radius: 4px;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}

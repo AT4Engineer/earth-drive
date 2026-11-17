@@ -6,6 +6,8 @@ import {
   EllipsoidTerrainProvider,
   GoogleMaps,
   Ion,
+  Cesium3DTileset,
+  CesiumTerrainProvider,
   JulianDate,
   Math as CesiumMath,
   SunLight,
@@ -19,7 +21,11 @@ import "./style.css";
 import { FlyController } from "./camera/FlyController";
 import {
   DOWNTOWN,
+  DOWNTOWN_INTERSECTION,
+  ION_OSM_BUILDINGS_ASSET_ID,
+  ION_TERRAIN_ASSET_ID,
   START,
+  STONE_DRIVE,
   TIME_ZONE,
   initialBearingRadians,
   startCameraHeightM,
@@ -31,14 +37,21 @@ import {
   probeTerrarium,
 } from "./freeMap/terrariumTerrain";
 import { Hud } from "./hud/Hud";
+import { isGoogleRoadsEnabled } from "./roads/googleRoutes";
+import { addRoadOverlay } from "./roads/RoadOverlay";
+import { RoadGraph } from "./roads/RoadGraph";
+import { CarController, type CameraMode } from "./vehicle/CarController";
 
-// Never fall back to Cesium ion. Do this before creating the Viewer.
-Ion.defaultAccessToken = undefined as unknown as string;
+// Only use Cesium ion when a token is configured (never print it).
+const ionToken = import.meta.env.VITE_CESIUM_ION_TOKEN?.trim() ?? "";
+Ion.defaultAccessToken = ionToken
+  ? ionToken
+  : (undefined as unknown as string);
 
 const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim() ?? "";
 
 export type MapMode = "google" | "free";
-export type TerrainMode = "terrarium" | "ellipsoid" | "none";
+export type TerrainMode = "ion" | "terrarium" | "ellipsoid" | "none";
 
 export type EarthDriveApi = {
   viewer: Viewer;
@@ -47,6 +60,19 @@ export type EarthDriveApi = {
   terrain: TerrainMode;
   ready: Promise<void>;
   setDowntownLowView: () => Promise<void>;
+  enterCar: (options?: {
+    longitude?: number;
+    latitude?: number;
+    heading?: number;
+    speedMps?: number;
+    searchRadiusM?: number;
+  }) => Promise<boolean>;
+  exitCar: () => void;
+  setCameraMode: (mode: CameraMode) => void;
+  getDriveState: () => ReturnType<CarController["getState"]> | undefined;
+  enterStoneDrive: (speedMph?: number) => Promise<boolean>;
+  enterDowntownIntersection: (speedMph?: number) => Promise<boolean>;
+  ionBuildingsLoaded: boolean;
 };
 
 declare global {
@@ -143,6 +169,11 @@ function setModeBadge(text: string | undefined): void {
 }
 
 function badgeText(imagery: ImageryMode, terrain: TerrainMode): string {
+  if (terrain === "ion") {
+    return imagery === "satellite"
+      ? "Free map mode (Satellite, Cesium terrain + buildings)"
+      : "Free map mode (OSM, Cesium terrain + buildings)";
+  }
   if (imagery === "satellite") {
     return terrain === "ellipsoid"
       ? "Free map mode (Satellite, ellipsoid terrain)"
@@ -168,6 +199,9 @@ const viewer = new Viewer("cesiumContainer", {
   terrainProvider: new EllipsoidTerrainProvider(),
   shouldAnimate: true,
   requestRenderMode: false,
+  // Skip 2D/Columbus bounding-sphere projection. Primitive batch tables
+  // can hand GeographicProjection a null cartographic and stop the renderer.
+  scene3DOnly: true,
 });
 
 // Keep Cesium's credit display visible for OSM / Esri / Google attribution.
@@ -195,9 +229,11 @@ if (!hudRoot) {
 }
 const hud = new Hud(hudRoot, fly, TIME_ZONE);
 
+let car: CarController | undefined;
 let mapMode: MapMode = "free";
 let terrainMode: TerrainMode = "ellipsoid";
 let imageryMode: ImageryMode | "google" = "osm";
+let ionBuildingsLoaded = false;
 
 async function loadGoogleTiles(): Promise<boolean> {
   if (!apiKey) return false;
@@ -228,8 +264,21 @@ async function enableFreeMap(): Promise<void> {
   mapMode = "free";
   viewer.scene.globe.show = true;
 
-  const terrariumOk = await probeTerrarium();
-  if (terrariumOk) {
+  let ionTerrainOk = false;
+  if (ionToken) {
+    try {
+      viewer.terrainProvider = await CesiumTerrainProvider.fromIonAssetId(ION_TERRAIN_ASSET_ID);
+      terrainMode = "ion";
+      ionTerrainOk = true;
+    } catch (error) {
+      console.warn("Cesium World Terrain failed to load; using free terrain.", error);
+    }
+  }
+
+  const terrariumOk = ionTerrainOk ? true : await probeTerrarium();
+  if (ionTerrainOk) {
+    // terrain already set
+  } else if (terrariumOk) {
     viewer.terrainProvider = createTerrariumTerrainProvider();
     terrainMode = "terrarium";
   } else {
@@ -247,22 +296,51 @@ async function enableFreeMap(): Promise<void> {
   setModeBadge(badgeText("osm", terrainMode));
   hud.setFreeMapHints(true);
 
-  void loadOsmBuildings(viewer).then((count) => {
-    if (count > 0) console.info(`Loaded ${count} OSM buildings.`);
-  });
+  let ionBuildingsOk = false;
+  if (ionToken) {
+    try {
+      const tileset = await Cesium3DTileset.fromIonAssetId(ION_OSM_BUILDINGS_ASSET_ID);
+      viewer.scene.primitives.add(tileset);
+      ionBuildingsOk = true;
+      ionBuildingsLoaded = true;
+      console.info("Loaded Cesium OSM Buildings.");
+    } catch (error) {
+      console.warn("Cesium OSM Buildings failed to load; using free buildings.", error);
+    }
+  }
+  if (!ionBuildingsOk) {
+    void loadOsmBuildings(viewer).then((count) => {
+      if (count > 0) console.info(`Loaded ${count} OSM buildings.`);
+    });
+  }
 
   await snapStartToAgl(viewer);
   await waitForGlobeTiles(viewer, 25000);
+  await setupDriving();
 }
 
 
 async function setDowntownLowView(viewer: Viewer): Promise<void> {
   const camLat = DOWNTOWN.latitude - 0.0012;
   const camLon = DOWNTOWN.longitude;
-  const samples = await viewer.scene.sampleHeightMostDetailed([
-    Cartographic.fromDegrees(camLon, camLat),
-  ]);
-  const ground = samples[0]?.height;
+  let ground: number | undefined;
+  try {
+    const samples = await Promise.race([
+      viewer.scene.sampleHeightMostDetailed([
+        Cartographic.fromDegrees(camLon, camLat),
+      ]),
+      new Promise<undefined>((resolve) => {
+        setTimeout(() => resolve(undefined), 8000);
+      }),
+    ]);
+    ground = samples?.[0]?.height;
+  } catch (error) {
+    console.warn("Downtown height sample failed:", error);
+  }
+  if (ground === undefined || !Number.isFinite(ground)) {
+    const synced = viewer.scene.globe.getHeight(Cartographic.fromDegrees(camLon, camLat));
+    ground = synced;
+  }
   const height = (defined(ground) && Number.isFinite(ground) ? ground : START.groundEllipsoidHeightM) + 80;
   viewer.camera.setView({
     destination: Cartesian3.fromDegrees(camLon, camLat, height),
@@ -277,14 +355,45 @@ async function setDowntownLowView(viewer: Viewer): Promise<void> {
   });
 }
 
+async function setupDriving(): Promise<void> {
+  try {
+    const graph = await RoadGraph.load("/data/kingsport-roads.json");
+    const count = await addRoadOverlay(viewer, graph);
+    console.info(`Loaded ${graph.ways.length} OSM ways, drew ${count} road overlays.`);
+    if (isGoogleRoadsEnabled()) {
+      console.info("Google Roads/Routes key is present but that path is stubbed; using the local OSM graph.");
+    }
+    car = new CarController(viewer, fly, hud, graph);
+  } catch (error) {
+    console.warn("Road graph unavailable; driving disabled.", error);
+  }
+}
+
 async function boot(): Promise<void> {
   const usedGoogle = await loadGoogleTiles();
   if (!usedGoogle) {
     await enableFreeMap();
+  } else {
+    await setupDriving();
   }
 }
 
 const ready = boot();
+
+async function enterAt(
+  longitude: number,
+  latitude: number,
+  speedMph?: number,
+): Promise<boolean> {
+  if (!car) return false;
+  const mph = speedMph ?? 0;
+  return car.enterCar({
+    longitude,
+    latitude,
+    speedMps: mph / 2.236936,
+    searchRadiusM: 250,
+  });
+}
 
 window.earthDrive = {
   viewer,
@@ -293,6 +402,14 @@ window.earthDrive = {
   terrain: terrainMode,
   ready,
   setDowntownLowView: () => setDowntownLowView(viewer),
+  enterCar: (options) => car?.enterCar(options) ?? Promise.resolve(false),
+  exitCar: () => car?.exitCar(),
+  setCameraMode: (mode) => car?.setCameraMode(mode),
+  getDriveState: () => car?.getState(),
+  enterStoneDrive: (speedMph = 48) => enterAt(STONE_DRIVE.longitude, STONE_DRIVE.latitude, speedMph),
+  enterDowntownIntersection: (speedMph = 28) =>
+    enterAt(DOWNTOWN_INTERSECTION.longitude, DOWNTOWN_INTERSECTION.latitude, speedMph),
+  ionBuildingsLoaded,
 };
 
 void ready.then(() => {
@@ -300,4 +417,5 @@ void ready.then(() => {
   window.earthDrive.mode = mapMode;
   window.earthDrive.imagery = imageryMode;
   window.earthDrive.terrain = terrainMode;
+  window.earthDrive.ionBuildingsLoaded = ionBuildingsLoaded;
 });

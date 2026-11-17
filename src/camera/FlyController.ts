@@ -31,6 +31,7 @@ export class FlyController {
   private lastY = 0;
   private lastTickMs: number | undefined;
   private velocityMps = 0;
+  private enabled = true;
   private readonly canvas: HTMLCanvasElement;
   private removeTick: (() => void) | undefined;
 
@@ -66,6 +67,19 @@ export class FlyController {
     this.removeTick = viewer.clock.onTick.addEventListener(this.onTick);
   }
 
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) {
+      this.keys.clear();
+      this.stopLooking();
+      this.velocityMps = 0;
+    }
+  }
+
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
   destroy(): void {
     window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("keyup", this.onKeyUp);
@@ -96,6 +110,7 @@ export class FlyController {
   }
 
   private onKeyDown(event: KeyboardEvent): void {
+    if (!this.enabled) return;
     if (event.repeat) {
       if (MOVE_CODES.has(event.code)) event.preventDefault();
       return;
@@ -116,6 +131,7 @@ export class FlyController {
   }
 
   private onPointerDown(event: PointerEvent): void {
+    if (!this.enabled) return;
     if (event.button !== 0) return;
     this.looking = true;
     this.lastX = event.clientX;
@@ -158,6 +174,7 @@ export class FlyController {
   }
 
   private onWheel(event: WheelEvent): void {
+    if (!this.enabled) return;
     event.preventDefault();
     const notches =
       event.deltaMode === WheelEvent.DOM_DELTA_LINE
@@ -172,6 +189,11 @@ export class FlyController {
   }
 
   private onTick(): void {
+    if (!this.enabled) {
+      this.lastTickMs = performance.now();
+      this.velocityMps = 0;
+      return;
+    }
     const now = performance.now();
     const dt =
       this.lastTickMs === undefined

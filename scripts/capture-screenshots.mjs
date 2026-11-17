@@ -26,28 +26,65 @@ const LAUNCH_ARG_SETS = [
   ],
 ];
 
+function redactUrl(url) {
+  return url.replace(/([?&](?:access_token|token|authorization)=)[^&]+/gi, "$1REDACTED");
+}
+
 function attachLogging(page, log) {
   page.on("console", (msg) => {
-    log.console.push({ type: msg.type(), text: msg.text() });
+    log.console.push({ type: msg.type(), text: redactUrl(msg.text()) });
   });
   page.on("pageerror", (error) => {
-    log.pageErrors.push(String(error));
+    log.pageErrors.push(redactUrl(String(error)));
   });
   page.on("request", (request) => {
     const url = request.url();
     if (url.includes("api.cesium.com") || url.includes("ion.cesium.com")) {
-      log.ionRequests.push(url);
+      log.ionRequests.push(redactUrl(url));
     }
   });
   page.on("response", (response) => {
     const url = response.url();
     if (url.includes("api.cesium.com") || url.includes("ion.cesium.com")) {
-      log.ionResponses.push({ url, status: response.status() });
+      log.ionResponses.push({ url: redactUrl(url), status: response.status() });
     }
   });
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitForIonBuildings(page) {
+  const present = await page.evaluate(() => Boolean(window.earthDrive?.ionBuildingsLoaded));
+  if (!present) {
+    process.stdout.write("Cesium OSM Buildings were not loaded\n");
+    return false;
+  }
+  try {
+    await page.waitForFunction(() => {
+      const prims = window.earthDrive?.viewer?.scene?.primitives;
+      if (!prims) return false;
+      for (let i = 0; i < prims.length; i++) {
+        const p = prims.get(i);
+        if (!p || typeof p.tilesLoaded !== "boolean") continue;
+        if (p.tilesLoaded) return true;
+        const selected = p._selectedTiles?.length ?? 0;
+        const ready = p.statistics?.numberOfTilesWithContentReady ?? 0;
+        if ((selected > 0 || ready > 0) && p.boundingSphere?.radius > 0) return true;
+      }
+      return false;
+    }, { timeout: 45000 });
+    return true;
+  } catch (error) {
+    process.stdout.write(`buildings wait ended: ${error.message}\n`);
+    return false;
+  }
+}
+
+async function renderingStopped(page) {
+  return page.evaluate(() =>
+    Boolean(document.body?.innerText?.includes("Rendering has stopped")),
+  );
+}
 
 async function waitForMap(page) {
   process.stdout.write("waiting for earthDrive...\n");
@@ -116,7 +153,60 @@ async function main() {
     process.stdout.write(`opening ${URL}\n`);
     await page.goto(URL, { waitUntil: "domcontentloaded", timeout: 30000 });
     await waitForMap(page);
-    process.stdout.write("map ready, capturing start\n");
+    process.stdout.write("map ready, capturing buildings then drive shots\n");
+    if (await renderingStopped(page)) {
+      throw new Error("Cesium rendering stopped before captures");
+    }
+
+    process.stdout.write("moving to downtown buildings view\n");
+    let downtownViewSettled = false;
+    await Promise.race([
+      page.evaluate(async () => {
+        await window.earthDrive.setDowntownLowView();
+      }).then(() => {
+        downtownViewSettled = true;
+      }),
+      sleep(20000),
+    ]);
+    if (!downtownViewSettled) {
+      process.stdout.write("setDowntownLowView timed out, continuing\n");
+    }
+    const buildingsReady = await waitForIonBuildings(page);
+    process.stdout.write(`OSM Buildings ready: ${buildingsReady}\n`);
+    await sleep(3500);
+    const buildingsPath = path.join(OUT_DIR, "kingsport-buildings.png");
+    await page.screenshot({ path: buildingsPath, type: "png" });
+
+    const stoneOk = await page.evaluate(async () => {
+      window.earthDrive.setCameraMode("chase");
+      return window.earthDrive.enterStoneDrive(48);
+    });
+    process.stdout.write(`Stone Drive enter: ${stoneOk}\n`);
+    await sleep(1500);
+    const stonePath = path.join(OUT_DIR, "drive-stone-drive.png");
+    await page.screenshot({ path: stonePath, type: "png" });
+
+    const downtownOk = await page.evaluate(async () => {
+      window.earthDrive.setCameraMode("chase");
+      return window.earthDrive.enterDowntownIntersection(28);
+    });
+    process.stdout.write(`Downtown enter: ${downtownOk}\n`);
+    await sleep(1200);
+    const downtownPath = path.join(OUT_DIR, "drive-downtown.png");
+    await page.screenshot({ path: downtownPath, type: "png" });
+
+    const limitOk = await page.evaluate(async () => {
+      window.earthDrive.setCameraMode("hood");
+      return window.earthDrive.enterDowntownIntersection(42);
+    });
+    process.stdout.write(`Speed-limit enter: ${limitOk}\n`);
+    await sleep(900);
+    const limitPath = path.join(OUT_DIR, "drive-speed-limit.png");
+    await page.screenshot({ path: limitPath, type: "png" });
+
+    if (await renderingStopped(page)) {
+      throw new Error("Cesium rendering stopped during captures");
+    }
 
     const state = await page.evaluate(() => ({
       mode: window.earthDrive.mode,
@@ -124,28 +214,18 @@ async function main() {
       terrain: window.earthDrive.terrain,
       badge: document.getElementById("mode-badge")?.textContent ?? "",
       globeShow: window.earthDrive.viewer.scene.globe.show,
+      ionBuildingsLoaded: window.earthDrive.ionBuildingsLoaded,
+      drive: window.earthDrive.getDriveState(),
     }));
-
-    const startPath = path.join(OUT_DIR, "kingsport-start.png");
-    await page.screenshot({ path: startPath, type: "png" });
-
-    await page.evaluate(() => window.earthDrive.setDowntownLowView());
-    await sleep(500);
-    await page.waitForFunction(
-      () => window.earthDrive?.viewer?.scene?.globe?.tilesLoaded === true,
-      { timeout: 45000 },
-    );
-    await sleep(2000);
-
-    const downtownPath = path.join(OUT_DIR, "kingsport-downtown.png");
-    await page.screenshot({ path: downtownPath, type: "png" });
+    state.entered = { stone: stoneOk, downtown: downtownOk, speedLimit: limitOk };
+    state.buildingsReady = buildingsReady;
 
     const report = {
       url: URL,
       webgl: gl,
       launchArgs: args,
       state,
-      screenshots: [startPath, downtownPath],
+      screenshots: [buildingsPath, stonePath, downtownPath, limitPath],
       ionRequests: log.ionRequests,
       ionResponses: log.ionResponses,
       pageErrors: log.pageErrors,

@@ -4,3 +4,10 @@ dist/
 
 # Env files — never commit API keys
 .env*
+
+# Raw OSM extracts (regenerate public/data with scripts/extract-kingsport-roads.mjs)
+data-raw/
+*.osm.pbf
+
+# Temporary screenshot encodings
+*.b64

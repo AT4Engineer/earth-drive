@@ -15,16 +15,40 @@
   "state": {
     "mode": "free",
     "imagery": "osm",
-    "terrain": "terrarium",
-    "badge": "Free map mode (OSM)",
-    "globeShow": true
+    "terrain": "ion",
+    "badge": "Free map mode (OSM, Cesium terrain + buildings)",
+    "globeShow": true,
+    "ionBuildingsLoaded": true,
+    "drive": {
+      "driving": true,
+      "speedMph": 41.75166572645812,
+      "roadName": "Broad Street",
+      "speedLimitMph": 35,
+      "speeding": true,
+      "cameraMode": "hood",
+      "offRoad": false,
+      "longitude": -82.55862400271253,
+      "latitude": 36.54899596469052,
+      "heading": 3.7531735534192805
+    },
+    "entered": {
+      "stone": true,
+      "downtown": true,
+      "speedLimit": true
+    },
+    "buildingsReady": true
   },
   "screenshots": [
-    "/workspace/earth-drive/screenshots/kingsport-start.png",
-    "/workspace/earth-drive/screenshots/kingsport-downtown.png"
+    "/workspace/earth-drive/screenshots/kingsport-buildings.png",
+    "/workspace/earth-drive/screenshots/drive-stone-drive.png",
+    "/workspace/earth-drive/screenshots/drive-downtown.png",
+    "/workspace/earth-drive/screenshots/drive-speed-limit.png"
   ],
-  "ionRequests": [],
-  "ionResponses": [],
+  "ionRequestCount": 862,
+  "ionResponseCount": 844,
+  "ionStatusCounts": {
+    "200": 844
+  },
   "pageErrors": [],
   "console": [
     {
@@ -36,24 +60,26 @@
       "text": "[vite] connected."
     },
     {
-      "type": "warning",
-      "text": "[.WebGL-0x203c0038a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "type": "debug",
+      "text": "[vite] connecting..."
     },
     {
-      "type": "warning",
-      "text": "[.WebGL-0x203c0038a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "type": "debug",
+      "text": "[vite] connected."
     },
     {
-      "type": "warning",
-      "text": "[.WebGL-0x203c0038a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+      "type": "info",
+      "text": "Loaded Cesium OSM Buildings."
     },
     {
-      "type": "warning",
-      "text": "[.WebGL-0x203c0038a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
-    },
-    {
-      "type": "warning",
-      "text": "OSM buildings skipped: AbortError: signal is aborted without reason\n    at http://localhost:5173/src/freeMap/buildings.ts:34:52"
+      "type": "info",
+      "text": "Loaded 8947 OSM ways, drew 3845 road overlays."
     }
+  ],
+  "ionEndpointSamples": [
+    "https://api.cesium.com/v1/assets/1/endpoint?access_token=REDACTED",
+    "https://assets.ion.cesium.com/us-east-1/asset_depot/1/CesiumWorldTerrain/v1.2/layer.json",
+    "https://api.cesium.com/v1/assets/96188/endpoint?access_token=REDACTED",
+    "https://assets.ion.cesium.com/us-east-1/asset_depot/96188/OpenStreetMap/CWT/2026-06-08/tileset.json?v=20"
   ]
 }

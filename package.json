@@ -10,13 +10,16 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "write-env": "bash scripts/write-env.sh",
-    "screenshots": "node scripts/capture-screenshots.mjs"
+    "screenshots": "node scripts/capture-screenshots.mjs",
+    "extract-roads": "node scripts/extract-kingsport-roads.mjs"
   },
   "dependencies": {
     "cesium": "^1.147.0"
   },
   "devDependencies": {
+    "osm-pbf-parser": "^2.3.0",
     "playwright": "^1.65.1",
+    "through2": "^5.0.12",
     "typescript": "~5.9.3",
     "vite": "^8.3.8",
     "vite-plugin-static-copy": "^4.1.1"

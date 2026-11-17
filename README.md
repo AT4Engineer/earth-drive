@@ -4,12 +4,15 @@ Free-roam driving and exploration on the real Earth at 1:1 scale.
 
 **Milestone 1** starts you about 300 m above Dobyns-Bennett High School in Kingsport, Tennessee (~36.5484° N, 82.5618° W) and lets you fly around town.
 
-The app runs with **no API keys**. If `VITE_GOOGLE_MAPS_API_KEY` is present, it automatically streams [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles) instead. There is no Cesium ion dependency and no ion token.
+**Milestone 2** adds a drivable car snapped to a static OSM road graph of Kingsport, with real-speed bicycle-model physics, chase/hood cameras, and a speed-limit HUD. Still no paid keys.
+
+The app runs with **no paid keys**. If `VITE_GOOGLE_MAPS_API_KEY` is present, it automatically streams [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles). If a gitignored `VITE_CESIUM_ION_TOKEN` is present, free-map mode uses [Cesium World Terrain](https://cesium.com/platform/cesium-ion/content/cesium-world-terrain/) and [Cesium OSM Buildings](https://cesium.com/platform/cesium-ion/content/cesium-osm-buildings/). Without an ion token, terrain falls back to AWS Terrarium and buildings to a fail-soft Overpass fetch. The token is never hardcoded or committed.
 
 ## Prerequisites
 
 - Node.js 20+
 - Optional: a Google Maps Platform API key with the **Map Tiles API** enabled, for the photorealistic path
+- Optional: a Cesium ion access token, for World Terrain and OSM Buildings in free map mode
 
 ## Setup
 
@@ -18,7 +21,7 @@ npm install
 npm run dev
 ```
 
-Open the printed local URL (Vite defaults to http://localhost:5173/). You should see a “Free map mode (OSM)” badge and be able to fly immediately.
+Open the printed local URL (Vite defaults to http://localhost:5173/). You should see a free-map-mode badge and be able to fly immediately. With an ion token the badge notes Cesium terrain + buildings.
 
 ### Optional Google 3D Tiles
 
@@ -30,6 +33,16 @@ npm run dev
 
 `scripts/write-env.sh` copies `$GOOGLE_MAPS_API_KEY` into a gitignored `.env.local` as `VITE_GOOGLE_MAPS_API_KEY`. The key is never hardcoded or committed. Restart the dev server after writing `.env.local`. If the key is missing or the tileset fails to load, the app stays in free map mode.
 
+### Optional Cesium ion (World Terrain + OSM Buildings)
+
+Add a gitignored `.env.local` line:
+
+```bash
+VITE_CESIUM_ION_TOKEN=your-token
+```
+
+Free map mode then loads Cesium World Terrain and Cesium OSM Buildings. If the token is missing or those assets fail, terrain falls back to AWS Terrarium and buildings to the Overpass path. The car clamps to whichever terrain provider is active. Restart the dev server after changing `.env.local`.
+
 ### Scripts
 
 | Command | Description |
@@ -40,17 +53,28 @@ npm run dev
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run write-env` | Same as `./scripts/write-env.sh` |
 | `npm run screenshots` | Headless Playwright captures to `screenshots/` |
+| `npm run extract-roads` | Rebuild `public/data/kingsport-roads.json` from a Geofabrik PBF |
 
 ## Controls
+
+Fly mode:
 
 - **WASD** — move (forward / left / back / right)
 - **Q / E** — down / up
 - **Mouse drag** — look
 - **Shift** — speed boost (5×)
 - **Scroll** — change cruise speed
+- **F** — enter the car on the nearest road under the camera
 - **M** — toggle OSM streets and Esri World Imagery (free map mode only)
 
-The HUD (top left) shows latitude, longitude, altitude in meters (height above the WGS84 ellipsoid), current speed, cruise speed, and the local Kingsport clock (`America/New_York`). Lighting follows the real current time of day.
+Drive mode:
+
+- **WASD** or **arrow keys** — throttle, brake/reverse, and steer
+- **Space** — handbrake
+- **C** — cycle chase / hood camera
+- **F** — exit the car back to fly mode
+
+The HUD shows latitude, longitude, altitude (height above the WGS84 ellipsoid), and the local Kingsport clock (`America/New_York`). In the car it also shows speed in **mph**, the current road name, a US-style speed-limit sign, and a **SPEEDING** warning when you are over the limit. Lighting follows the real current time of day.
 
 Cesium’s credit display is left visible so required attribution can appear (`showCreditsOnScreen` is also set on the Google tileset).
 
@@ -62,16 +86,32 @@ Used automatically when no Google key is set:
 | --- | --- |
 | Streets | OpenStreetMap raster tiles (`tile.openstreetmap.org`) with on-screen credit **© OpenStreetMap contributors** |
 | Satellite | Esri World Imagery (`services.arcgisonline.com`, no key) with credit **Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community**. Toggle with **M**. |
-| Terrain | [AWS Open Data Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) in Terrarium PNG encoding (`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`), zoom 0–15. If those tiles cannot be fetched, the app falls back to a smooth ellipsoid and the badge notes that. |
-| Buildings | Optional extrusion of OSM building footprints from the Overpass API for a small bbox around the start pose (one fetch per session). Skipped quietly if Overpass is down or rate-limits. |
+| Terrain | Cesium World Terrain when `VITE_CESIUM_ION_TOKEN` is set. Otherwise [AWS Open Data Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) in Terrarium PNG encoding (`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`), zoom 0–15. If those tiles cannot be fetched, the app falls back to a smooth ellipsoid and the badge notes that. |
+| Buildings | Cesium OSM Buildings when an ion token is set. Otherwise an optional extrusion of OSM building footprints from the Overpass API for a small bbox around the start pose (one fetch per session). Skipped quietly if Overpass is down or rate-limits. |
+| Roads | Static OSM extract in `public/data/kingsport-roads.json` (ODbL). See below. |
 
-`globe.show` is **true** in free map mode. `Ion.defaultAccessToken` is cleared and the Viewer is created with no ion imagery or terrain, so the client should not call `api.cesium.com`.
+`globe.show` is **true** in free map mode. `Ion.defaultAccessToken` is set only when `VITE_CESIUM_ION_TOKEN` is present; otherwise it is cleared and the client should not call `api.cesium.com`.
 
 Please respect the [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/) (light, browser-side use with visible credit). Do not bulk-download Esri tiles; they are requested only as you fly, with attribution shown.
 
 ### AWS Terrain Tiles attribution
 
 On-screen credit is shortened to “Terrain: AWS Terrain Tiles (USGS and other open-data contributors)”. The dataset is a composite; the project asks that the following sources be acknowledged: ArcticDEM (NSF / DigitalGlobe); Geoscience Australia; open data of Austria (DGM); Open Government Licence — Canada; Copernicus EU-DEM; NOAA ETOPO1; INEGI (Mexico); Land Information New Zealand; Kartverket (Norway); UK Environment Agency; and United States 3DEP / GMTED2010 / SRTM courtesy of the U.S. Geological Survey. See the [AWS Open Data registry page](https://registry.opendata.aws/terrain-tiles/).
+
+
+## Driving (milestone 2)
+
+Road data is **not** fetched live from Overpass. Instead:
+
+1. Download the [Geofabrik Tennessee extract](https://download.geofabrik.de/north-america/us/tennessee-latest.osm.pbf) into `data-raw/` (gitignored).
+2. Run `npm run extract-roads` (Node streaming PBF parser). It clips highway ways to the Kingsport bbox (36.47–36.60° N, 82.65–82.45° W) and writes a compact graph to `public/data/kingsport-roads.json` (~2.5 MiB, highway class, name, ref, oneway, lanes, maxspeed).
+3. Missing `maxspeed` tags are filled with US city defaults: living_street/service 15 mph, residential/unclassified 25, tertiary 35, secondary 40, primary 50, trunk 55, motorway 70 (links slightly lower).
+
+The on-screen credit includes **Road data © OpenStreetMap contributors (ODbL)**. Roads are also drawn as a subtle overlay draped to sampled terrain heights (service alleys omitted from the overlay only).
+
+The car uses a **custom bicycle / Ackermann model** in a local ENU frame around a floating origin (rebased after ~2 km; geographic/ECEF positions stay in double precision). Mass, power, drag, rolling resistance, braking, and speed-sensitive steering are sedan-like. Height is sampled from the active Cesium terrain provider (World Terrain when an ion token is set, otherwise AWS Terrarium). The car is gently sprung toward the nearest road centerline (not teleported) and can leave the pavement at a reduced off-road cap (~25 mph).
+
+A Google Roads / Routes snap is **stubbed** in `src/roads/googleRoutes.ts` behind the Maps API key flag and is not called in milestone 2.
 
 ## Google 3D Tiles quota
 
@@ -86,10 +126,18 @@ When the Google path is active, Photorealistic 3D Tiles are billed by the Map Ti
 
 ```
 src/main.ts                         Viewer, clock, lighting, Google vs free-map boot
-src/config.ts                       Start pose, downtown look-at, fly speeds
+src/config.ts                       Start pose, downtown / Stone Drive, vehicle constants
 src/camera/FlyController.ts         Fly camera
-src/hud/Hud.ts                      On-screen readouts
+src/hud/Hud.ts                      Fly + drive readouts and speed-limit sign
 src/freeMap/imagery.ts              OSM + Esri imagery and M toggle
 src/freeMap/terrariumTerrain.ts     AWS Terrarium heightmaps
 src/freeMap/buildings.ts            Optional Overpass building footprints
+src/roads/RoadGraph.ts              Static OSM graph and nearest-segment query
+src/roads/RoadOverlay.ts            Terrain-draped road polylines
+src/roads/googleRoutes.ts           Stub for a future Google Roads/Routes path
+src/vehicle/BicycleVehicle.ts       Bicycle-model physics
+src/vehicle/FloatingOrigin.ts       Local ENU frame with rebase
+src/vehicle/CarController.ts        Enter/exit, input, cameras, terrain clamp
+public/data/kingsport-roads.json    Extracted Kingsport highway graph (ODbL)
+scripts/extract-kingsport-roads.mjs Road pipeline
 ```

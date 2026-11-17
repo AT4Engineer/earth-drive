@@ -1,0 +1,4 @@
+Road data from OpenStreetMap, extracted from the Geofabrik Tennessee extract.
+© OpenStreetMap contributors. Licensed under the Open Database License (ODbL).
+https://www.openstreetmap.org/copyright
+Source: https://download.geofabrik.de/north-america/us/tennessee-latest.osm.pbf

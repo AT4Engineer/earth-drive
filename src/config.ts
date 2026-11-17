@@ -52,3 +52,61 @@ export function initialBearingRadians(from: LatLon, to: LatLon): number {
 export function startCameraHeightM(): number {
   return START.groundEllipsoidHeightM + START.heightAglM;
 }
+
+/** Kingsport extract bbox used by the road pipeline. */
+export const KINGSPORT_BBOX = {
+  south: 36.47,
+  west: -82.65,
+  north: 36.6,
+  east: -82.45,
+} as const;
+
+/** West Stone Drive / US-11W just north of downtown, a wide 55 mph arterial. */
+export const STONE_DRIVE = {
+  latitude: 36.559778,
+  longitude: -82.561455,
+  name: "West Stone Drive",
+} as const;
+
+/** Broad Street at Church Circle, downtown Kingsport. */
+export const DOWNTOWN_INTERSECTION = {
+  // Mid-block on Broad Street, ~100 m northeast of Church Circle,
+  // so the car stays on the named 35 mph stretch for screenshots.
+  latitude: 36.549065,
+  longitude: -82.558564,
+  name: "Broad Street",
+} as const;
+
+/** Sedan-like bicycle-model parameters (SI units unless noted). */
+export const VEHICLE = {
+  massKg: 1500,
+  wheelbaseM: 2.7,
+  widthM: 1.85,
+  lengthM: 4.6,
+  heightM: 1.45,
+  /** Peak mechanical power. */
+  powerW: 140_000,
+  /** Longitudinal acceleration cap (~0–60 mph in ~8 s). */
+  maxAccelMps2: 3.6,
+  maxBrakeMps2: 8.5,
+  handbrakeMps2: 11,
+  maxSpeedMps: 54, // ~120 mph, drag and power roll-off keep it lower
+  maxReverseMps: 8.9, // 20 mph
+  maxSteerRad: (35 * Math.PI) / 180,
+  steerResponse: 7,
+  dragCd: 0.3,
+  dragAreaM2: 2.2,
+  rollingResistance: 0.013,
+  /** Distance at which on-road centering is applied. */
+  snapRadiusM: 9,
+  /** Beyond this, treat as off-road (slower). */
+  offRoadRadiusM: 12,
+  offRoadMaxMps: 11.2, // 25 mph
+  lateralCorrectPerSec: 2.2,
+  headingAssistPerSec: 1.4,
+  originRebaseM: 2000,
+} as const;
+
+/** Cesium ion assets used only when VITE_CESIUM_ION_TOKEN is set. */
+export const ION_TERRAIN_ASSET_ID = 1; // Cesium World Terrain
+export const ION_OSM_BUILDINGS_ASSET_ID = 96188; // Cesium OSM Buildings
