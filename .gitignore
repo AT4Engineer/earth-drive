@@ -15,3 +15,6 @@ data-raw/
 # Generated z12 road tiles (build with npm run build-road-tiles).
 # Too large for git; deploy will serve them from object storage / CDN.
 public/data/roads/
+dist-single/
+single/
+src/cesium-cdn-shim.ts

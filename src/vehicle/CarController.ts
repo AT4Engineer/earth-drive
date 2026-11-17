@@ -58,7 +58,7 @@ const DRIVE_CODES = new Set([
   "Space",
 ]);
 
-const SEDAN_URI = "/models/sedan.gltf";
+const SEDAN_URI: string = (window as any).__SEDAN_URI ?? "/models/sedan.gltf";
 const BEAM_COLOR = Color.fromCssColorString("#ffe9a0").withAlpha(0.82);
 const SILHOUETTE = Color.fromCssColorString("#ffe27a");
 
