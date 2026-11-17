@@ -168,7 +168,7 @@ async function captureMilestone3(page, log, gl, args) {
     } catch {
       // tilesLoaded often stays false while streaming; a short wait is enough.
     }
-    await sleep(6000);
+    await sleep(8000);
     return ok;
   }
 
@@ -179,6 +179,23 @@ async function captureMilestone3(page, log, gl, args) {
   const i81 = await teleportAndWait("i81");
   const i81Path = path.join(OUT_DIR, "drive-i81-virginia.png");
   await page.screenshot({ path: i81Path, type: "png" });
+
+  const downtown = await page.evaluate(async () => {
+    window.earthDrive.setCameraMode("chase");
+    return window.earthDrive.enterDowntownIntersection(28);
+  });
+  process.stdout.write(`downtown enter: ${downtown}\n`);
+  try {
+    await page.waitForFunction(
+      () => window.earthDrive?.viewer?.scene?.globe?.tilesLoaded === true,
+      { timeout: 8000 },
+    );
+  } catch {
+    // streaming
+  }
+  await sleep(6000);
+  const downtownPath = path.join(OUT_DIR, "drive-downtown.png");
+  await page.screenshot({ path: downtownPath, type: "png" });
 
   if (await renderingStopped(page)) {
     throw new Error("Cesium rendering stopped during captures");
@@ -192,7 +209,7 @@ async function captureMilestone3(page, log, gl, args) {
     drive: window.earthDrive.getDriveState(),
     tiles: window.earthDrive.getTileStats(),
   }));
-  state.entered = { i26, i81 };
+  state.entered = { i26, i81, downtown };
   state.buildingsReady = buildingsReady;
 
   const report = {
@@ -200,7 +217,7 @@ async function captureMilestone3(page, log, gl, args) {
     webgl: gl,
     launchArgs: args,
     state,
-    screenshots: [i26Path, i81Path],
+    screenshots: [i26Path, i81Path, downtownPath],
     ionRequestCount: log.ionRequests.length,
     ionResponseCount: log.ionResponses.length,
     pageErrors: log.pageErrors,

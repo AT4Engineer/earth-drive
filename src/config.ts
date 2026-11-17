@@ -25,6 +25,13 @@ export const TIME_ZONE = "America/New_York";
 /** Switch to satellite imagery at or below this camera height AGL, and while driving. */
 export const STREET_LEVEL_AGL_M = 1000;
 
+/**
+ * Hide OSM raster (including label overlays) at or below this AGL, and while
+ * driving. Standard OSM tiles overmagnify into giant shields at car scale;
+ * road names come from the HUD instead.
+ */
+export const CAR_SCALE_AGL_M = 300;
+
 /** Local hours (America/New_York) when headlights turn on. */
 export const NIGHT_HOURS = { from: 17, until: 7 } as const;
 

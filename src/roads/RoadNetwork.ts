@@ -1,4 +1,4 @@
-import { Credit, type Viewer } from "cesium";
+import { Cartographic, Credit, type Viewer } from "cesium";
 import { RoadGraph, type RoadHit, type RoadQuery } from "./RoadGraph";
 import { addRoadOverlay, type RoadOverlayHandle } from "./RoadOverlay";
 import {
@@ -8,6 +8,7 @@ import {
   parseTileKey,
   tileKey,
   tilesInRing,
+  roadTilesBaseUrl,
   type RoadManifest,
   type RoadTileJson,
 } from "./roadTile";
@@ -58,6 +59,8 @@ export class RoadNetwork implements RoadQuery {
   private failed = 0;
   private lastCenter?: { longitude: number; latitude: number };
   private creditAdded = false;
+  private rebuildTimer: ReturnType<typeof setTimeout> | undefined;
+  private rebuildGen = 0;
   readonly events: TileLoadEvent[] = [];
 
   constructor(
@@ -73,7 +76,7 @@ export class RoadNetwork implements RoadQuery {
     this.z = options?.z ?? ROAD_TILE_Z;
     this.ring = options?.ring ?? DEFAULT_RING;
     this.cacheMax = options?.cacheMax ?? DEFAULT_CACHE;
-    this.baseUrl = (options?.baseUrl ?? "/data/roads").replace(/\/$/, "");
+    this.baseUrl = (options?.baseUrl ?? roadTilesBaseUrl()).replace(/\/$/, "");
   }
 
   async initialize(): Promise<boolean> {
@@ -150,9 +153,11 @@ export class RoadNetwork implements RoadQuery {
     }
     this.evict(neededKeys);
 
+    if (awaitOverlays) await this.waitForTerrain(longitude, latitude);
     const overlays = present.map((t) => this.ensureTile(tileKey(this.z, t.x, t.y), true));
     if (awaitOverlays) await Promise.all(overlays);
     else void Promise.all(overlays);
+    this.scheduleOverlayRebuild(neededKeys);
   }
 
   nearest(
@@ -175,7 +180,52 @@ export class RoadNetwork implements RoadQuery {
     return best;
   }
 
+
+  async rebuildVisibleOverlays(keys?: Set<string>): Promise<void> {
+    const targets = [...this.cache.values()].filter((e) => e.overlay && (!keys || keys.has(e.key)));
+    for (const entry of targets) {
+      // Build the replacement first so the road is never missing a ribbon.
+      const next = await addRoadOverlay(this.viewer, entry.graph);
+      entry.overlay?.destroy();
+      entry.overlay = next;
+    }
+  }
+
+  private scheduleOverlayRebuild(keys: Set<string>): void {
+    if (this.rebuildTimer !== undefined) clearTimeout(this.rebuildTimer);
+    const gen = ++this.rebuildGen;
+    this.rebuildTimer = setTimeout(() => {
+      this.rebuildTimer = undefined;
+      if (gen !== this.rebuildGen) return;
+      void this.rebuildVisibleOverlays(keys);
+    }, 2500);
+  }
+
+  private async waitForTerrain(longitude: number, latitude: number, ms = 4000): Promise<void> {
+    const carto = Cartographic.fromDegrees(longitude, latitude);
+    const start = performance.now();
+    let last: number | undefined;
+    let stable = 0;
+    while (performance.now() - start < ms) {
+      const h = this.viewer.scene.globe.getHeight(carto);
+      if (h !== undefined && Number.isFinite(h)) {
+        if (last !== undefined && Math.abs(h - last) < 0.25) {
+          stable += 1;
+          if (stable >= 2) return;
+        } else {
+          stable = 0;
+        }
+        last = h;
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 200);
+      });
+    }
+  }
+
   destroy(): void {
+    if (this.rebuildTimer !== undefined) clearTimeout(this.rebuildTimer);
+    this.rebuildTimer = undefined;
     for (const entry of this.cache.values()) {
       entry.overlay?.destroy();
     }

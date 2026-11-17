@@ -58,7 +58,7 @@ Free map mode then loads Cesium World Terrain and Cesium OSM Buildings. If the t
 | `npm run extract-roads` | Rebuild `public/data/kingsport-roads.json` from a Geofabrik PBF |
 | `npm run build-road-tiles` | Build z12 road tiles for Tennessee + Virginia + North Carolina |
 | `npm run perf-drive` | Headless 20 km I-26 streaming sim; writes `screenshots/perf-drive.json` |
-| `npm run screenshots:m3` | Playwright shots on I-26 (Johnson City) and I-81 (Virginia) |
+| `npm run screenshots:m3` | Playwright chase shots: I-26 (Johnson City), I-81 (Virginia), downtown Kingsport |
 
 ## Controls
 
@@ -90,7 +90,7 @@ Used automatically when no Google key is set:
 | Layer | Source |
 | --- | --- |
 | Streets | OpenStreetMap raster tiles (`tile.openstreetmap.org`, max zoom 18) with on-screen credit **© OpenStreetMap contributors**. Used automatically when flying above ~1 km AGL. |
-| Satellite | Esri World Imagery (`services.arcgisonline.com`, no key, max zoom 18 so street level does not overmagnify into white), with credit **Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community**. Selected automatically while driving or below ~1 km AGL, with OSM drawn on top at low alpha for labels. Toggle with **M** (locks a manual mode). |
+| Satellite | Esri World Imagery (`services.arcgisonline.com`, no key, max zoom 18 so street level does not overmagnify into white), with credit **Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community**. Selected automatically while driving or below ~1 km AGL. OSM raster (including label overlays) is **hidden while driving or below ~300 m AGL** so shields and street names are not magnified at car scale; road names come from the HUD. Above that, a low-alpha OSM overlay can sit on satellite for orientation. Toggle with **M** (locks a manual mode). |
 | Terrain | Cesium World Terrain when `VITE_CESIUM_ION_TOKEN` is set. Otherwise [AWS Open Data Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) in Terrarium PNG encoding (`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`), zoom 0–15. If those tiles cannot be fetched, the app falls back to a smooth ellipsoid and the badge notes that. |
 | Buildings | Cesium OSM Buildings when an ion token is set. Otherwise an optional extrusion of OSM building footprints from the Overpass API for a small bbox around the start pose (one fetch per session). Skipped quietly if Overpass is down or rate-limits. |
 | Roads | Static OSM extract in `public/data/kingsport-roads.json` (ODbL). See below. |
@@ -149,6 +149,14 @@ node scripts/build-road-tiles.mjs --regions planet --z 12 --download
 
 `manifest.json` records the byte size of this run and a rough area-proportional estimate for the contiguous US and the planet (road density varies; treat those numbers as planning figures). The current TN+VA+NC extract is **5,995 z12 tiles, 436.37 MiB**. Estimates in the manifest: contiguous US ~9.8 GiB, planet ~115 GiB.
 
+**These tiles are gitignored** (`public/data/roads/`). Generate them locally with `npm run build-road-tiles` after placing the Geofabrik PBFs in `data-raw/`. A deploy will later serve the same `{z}/{x}/{y}.json` layout from object storage or a CDN (Vercel Blob or Cloudflare R2 on a free tier are candidates). Point the client at that public prefix with:
+
+```bash
+VITE_ROAD_TILES_BASE_URL=https://your-bucket.example.com/data/roads
+```
+
+Leave it unset to load `/data/roads` from the Vite/static host. No storage account is required for local dev.
+
 At runtime a **ring of tiles** (default 2, a 5×5 neighborhood) loads asynchronously around the car, asphalt ribbons are built per tile and disposed when the tile leaves the ring, and decoded graphs sit in an LRU cache (default 48). The floating origin still rebases after ~2 km; camera and car poses are computed in ECEF double precision, so there is no camera pop and positions stay accurate well past 100 km from Kingsport.
 
 Debug teleports are **dev-only** and appear only when the page is opened with `?debug=1` (normal play has no teleport).
@@ -176,7 +184,7 @@ src/roads/RoadGraph.ts              OSM graph and nearest-segment query (per til
 src/roads/roadTile.ts               z12 tile math and quantized JSON decoder
 src/roads/RoadNetwork.ts            Async ring + LRU tile streaming
 src/debug/DebugMenu.ts              ?debug=1 teleport buttons
-public/data/roads/                  z12 tiles + manifest (TN/VA/NC)
+public/data/roads/                  Generated z12 tiles + manifest (gitignored; see VITE_ROAD_TILES_BASE_URL)
 scripts/build-road-tiles.mjs        Geofabrik → road tiles pipeline
 scripts/perf-drive.mjs              Headless 20 km I-26 streaming sim
 src/roads/RoadOverlay.ts            Terrain-hugging asphalt ribbons and lane markings

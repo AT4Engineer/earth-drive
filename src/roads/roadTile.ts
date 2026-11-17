@@ -1,6 +1,13 @@
 import type { GraphFile } from "./RoadGraph";
 
 export const ROAD_TILE_Z = 12;
+
+/** Public base for z12 road tiles. Override with VITE_ROAD_TILES_BASE_URL (CDN / object storage). */
+export function roadTilesBaseUrl(): string {
+  const raw = import.meta.env.VITE_ROAD_TILES_BASE_URL?.trim();
+  return (raw && raw.length > 0 ? raw : "/data/roads").replace(/\/$/, "");
+}
+
 export const QUANT_SCALE = 10_000_000;
 
 export const CLASS_FROM_CODE: Record<string, string> = {

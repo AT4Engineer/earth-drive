@@ -11,3 +11,7 @@ data-raw/
 
 # Temporary screenshot encodings
 *.b64
+
+# Generated z12 road tiles (build with npm run build-road-tiles).
+# Too large for git; deploy will serve them from object storage / CDN.
+public/data/roads/
