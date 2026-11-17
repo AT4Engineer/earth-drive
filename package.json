@@ -1,0 +1,24 @@
+{
+  "name": "earth-drive",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Free-roam driving and exploration on the real Earth at 1:1 scale using Google Photorealistic 3D Tiles.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "write-env": "bash scripts/write-env.sh",
+    "screenshots": "node scripts/capture-screenshots.mjs"
+  },
+  "dependencies": {
+    "cesium": "^1.147.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.3.8",
+    "vite-plugin-static-copy": "^4.1.1"
+  }
+}

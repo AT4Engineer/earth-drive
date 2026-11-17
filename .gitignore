@@ -1,0 +1,6 @@
+# Dependencies and build
+node_modules/
+dist/
+
+# Env files — never commit API keys
+.env*

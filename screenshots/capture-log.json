@@ -1,0 +1,59 @@
+{
+  "url": "http://localhost:5173/",
+  "webgl": {
+    "ok": true,
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
+  },
+  "launchArgs": [
+    "--use-gl=swiftshader",
+    "--use-angle=swiftshader",
+    "--enable-webgl",
+    "--ignore-gpu-blocklist",
+    "--no-sandbox",
+    "--disable-dev-shm-usage"
+  ],
+  "state": {
+    "mode": "free",
+    "imagery": "osm",
+    "terrain": "terrarium",
+    "badge": "Free map mode (OSM)",
+    "globeShow": true
+  },
+  "screenshots": [
+    "/workspace/earth-drive/screenshots/kingsport-start.png",
+    "/workspace/earth-drive/screenshots/kingsport-downtown.png"
+  ],
+  "ionRequests": [],
+  "ionResponses": [],
+  "pageErrors": [],
+  "console": [
+    {
+      "type": "debug",
+      "text": "[vite] connecting..."
+    },
+    {
+      "type": "debug",
+      "text": "[vite] connected."
+    },
+    {
+      "type": "warning",
+      "text": "[.WebGL-0x203c0038a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+    },
+    {
+      "type": "warning",
+      "text": "[.WebGL-0x203c0038a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+    },
+    {
+      "type": "warning",
+      "text": "[.WebGL-0x203c0038a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels"
+    },
+    {
+      "type": "warning",
+      "text": "[.WebGL-0x203c0038a600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)"
+    },
+    {
+      "type": "warning",
+      "text": "OSM buildings skipped: AbortError: signal is aborted without reason\n    at http://localhost:5173/src/freeMap/buildings.ts:34:52"
+    }
+  ]
+}
