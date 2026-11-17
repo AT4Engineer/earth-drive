@@ -6,6 +6,8 @@ Free-roam driving and exploration on the real Earth at 1:1 scale.
 
 **Milestone 2** adds a drivable car snapped to a static OSM road graph of Kingsport, with real-speed bicycle-model physics, chase/hood cameras, and a speed-limit HUD. Still no paid keys.
 
+**Milestone 3** streams z12 road tiles so you can drive out of Kingsport across Tennessee, Virginia, and North Carolina without paid keys. Open `?debug=1` for teleports (I-26 near Johnson City, I-81 in Virginia).
+
 The app runs with **no paid keys**. If `VITE_GOOGLE_MAPS_API_KEY` is present, it automatically streams [Google Photorealistic 3D Tiles](https://developers.google.com/maps/documentation/tile/3d-tiles). If a gitignored `VITE_CESIUM_ION_TOKEN` is present, free-map mode uses [Cesium World Terrain](https://cesium.com/platform/cesium-ion/content/cesium-world-terrain/) and [Cesium OSM Buildings](https://cesium.com/platform/cesium-ion/content/cesium-osm-buildings/). Without an ion token, terrain falls back to AWS Terrarium and buildings to a fail-soft Overpass fetch. The token is never hardcoded or committed.
 
 ## Prerequisites
@@ -54,6 +56,9 @@ Free map mode then loads Cesium World Terrain and Cesium OSM Buildings. If the t
 | `npm run write-env` | Same as `./scripts/write-env.sh` |
 | `npm run screenshots` | Headless Playwright captures to `screenshots/` |
 | `npm run extract-roads` | Rebuild `public/data/kingsport-roads.json` from a Geofabrik PBF |
+| `npm run build-road-tiles` | Build z12 road tiles for Tennessee + Virginia + North Carolina |
+| `npm run perf-drive` | Headless 20 km I-26 streaming sim; writes `screenshots/perf-drive.json` |
+| `npm run screenshots:m3` | Playwright shots on I-26 (Johnson City) and I-81 (Virginia) |
 
 ## Controls
 
@@ -113,6 +118,41 @@ The car uses a **custom bicycle / Ackermann model** in a local ENU frame around 
 
 A Google Roads / Routes snap is **stubbed** in `src/roads/googleRoutes.ts` behind the Maps API key flag and is not called in milestone 2.
 
+
+
+## Road streaming (milestone 3)
+
+Road data is preprocessed into **z12 Web Mercator tiles** (~8 km across at Kingsport latitudes) of compact quantized JSON:
+
+```
+public/data/roads/{z}/{x}/{y}.json
+public/data/roads/manifest.json
+```
+
+Coordinates are stored as integers relative to the tile origin (scale 1e7, about 1 cm). Each record keeps highway class, name, ref, oneway, lanes, and maxspeed (US defaults when OSM has no tag). Service alleys are omitted from the tile set to keep it small.
+
+Build the current three-state extract (PBFs in gitignored `data-raw/`):
+
+```bash
+# Optional, if the extracts are not already in data-raw/:
+#   curl -L -o data-raw/virginia-latest.osm.pbf https://download.geofabrik.de/north-america/us/virginia-latest.osm.pbf
+#   curl -L -o data-raw/north-carolina-latest.osm.pbf https://download.geofabrik.de/north-america/us/north-carolina-latest.osm.pbf
+npm run build-road-tiles
+```
+
+The same pipeline can later ingest a wider extract:
+
+```bash
+node scripts/build-road-tiles.mjs --regions us --z 12 --download
+node scripts/build-road-tiles.mjs --regions planet --z 12 --download
+```
+
+`manifest.json` records the byte size of this run and a rough area-proportional estimate for the contiguous US and the planet (road density varies; treat those numbers as planning figures). The current TN+VA+NC extract is **5,995 z12 tiles, 436.37 MiB**. Estimates in the manifest: contiguous US ~9.8 GiB, planet ~115 GiB.
+
+At runtime a **ring of tiles** (default 2, a 5×5 neighborhood) loads asynchronously around the car, asphalt ribbons are built per tile and disposed when the tile leaves the ring, and decoded graphs sit in an LRU cache (default 48). The floating origin still rebases after ~2 km; camera and car poses are computed in ECEF double precision, so there is no camera pop and positions stay accurate well past 100 km from Kingsport.
+
+Debug teleports are **dev-only** and appear only when the page is opened with `?debug=1` (normal play has no teleport).
+
 ## Google 3D Tiles quota
 
 When the Google path is active, Photorealistic 3D Tiles are billed by the Map Tiles API. **A root tileset request (`root.json`) starts a session** and is what counts against quota. Subsequent tile requests in that session are covered by it; a session lasts at least about three hours. Google offers a **free monthly usage tier** — check current [Map Tiles API pricing](https://developers.google.com/maps/documentation/tile/usage-and-billing) and restrict the key by HTTP referrer for any deployed origin.
@@ -132,7 +172,13 @@ src/hud/Hud.ts                      Fly + drive readouts and speed-limit sign
 src/freeMap/imagery.ts              OSM + Esri imagery and M toggle
 src/freeMap/terrariumTerrain.ts     AWS Terrarium heightmaps
 src/freeMap/buildings.ts            Optional Overpass building footprints
-src/roads/RoadGraph.ts              Static OSM graph and nearest-segment query
+src/roads/RoadGraph.ts              OSM graph and nearest-segment query (per tile)
+src/roads/roadTile.ts               z12 tile math and quantized JSON decoder
+src/roads/RoadNetwork.ts            Async ring + LRU tile streaming
+src/debug/DebugMenu.ts              ?debug=1 teleport buttons
+public/data/roads/                  z12 tiles + manifest (TN/VA/NC)
+scripts/build-road-tiles.mjs        Geofabrik → road tiles pipeline
+scripts/perf-drive.mjs              Headless 20 km I-26 streaming sim
 src/roads/RoadOverlay.ts            Terrain-hugging asphalt ribbons and lane markings
 src/roads/googleRoutes.ts           Stub for a future Google Roads/Routes path
 src/vehicle/BicycleVehicle.ts       Bicycle-model physics

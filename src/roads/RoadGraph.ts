@@ -40,7 +40,7 @@ type Segment = {
   lat1: number;
 };
 
-type GraphFile = {
+export type GraphFile = {
   nodes: [number, number][];
   ways: Array<{
     id: number;
@@ -55,6 +55,30 @@ type GraphFile = {
   }>;
 };
 
+export type RoadQuery = {
+  nearest(
+    longitude: number,
+    latitude: number,
+    maxDistanceM?: number,
+    preferredHeading?: number,
+  ): RoadHit | undefined;
+};
+
+function boundsOf(nodes: [number, number][]): { south: number; west: number; north: number; east: number } {
+  let south = 90, north = -90, west = 180, east = -180;
+  for (const n of nodes) {
+    if (!n) continue;
+    const lon = n[0], lat = n[1];
+    if (lat < south) south = lat;
+    if (lat > north) north = lat;
+    if (lon < west) west = lon;
+    if (lon > east) east = lon;
+  }
+  if (south > north) return { ...KINGSPORT_BBOX };
+  const pad = 0.002;
+  return { south: south - pad, west: west - pad, north: north + pad, east: east + pad };
+}
+
 const CELL_M = 200;
 const METERS_PER_DEG_LAT = 110540;
 
@@ -68,7 +92,7 @@ function closerRoad(hit: RoadHit, best: RoadHit): boolean {
   return score(hit) < score(best);
 }
 
-export class RoadGraph {
+export class RoadGraph implements RoadQuery {
   readonly ways: RoadWay[] = [];
   readonly nodes: [number, number][] = [];
   private readonly segments: Segment[] = [];
@@ -77,19 +101,17 @@ export class RoadGraph {
   private readonly lon0: number;
   private readonly mx: number;
   private readonly my = METERS_PER_DEG_LAT;
-  private readonly cols: number;
   private readonly originX: number;
   private readonly originY: number;
 
   constructor(data: GraphFile) {
     this.nodes = data.nodes;
-    this.lat0 = (KINGSPORT_BBOX.south + KINGSPORT_BBOX.north) / 2;
-    this.lon0 = (KINGSPORT_BBOX.west + KINGSPORT_BBOX.east) / 2;
+    const bounds = boundsOf(data.nodes);
+    this.lat0 = (bounds.south + bounds.north) / 2;
+    this.lon0 = (bounds.west + bounds.east) / 2;
     this.mx = metersPerDegLon(this.lat0);
-    this.originX = (KINGSPORT_BBOX.west - this.lon0) * this.mx;
-    this.originY = (KINGSPORT_BBOX.south - this.lat0) * this.my;
-    const width = (KINGSPORT_BBOX.east - KINGSPORT_BBOX.west) * this.mx;
-    this.cols = Math.max(1, Math.ceil(width / CELL_M) + 2);
+    this.originX = (bounds.west - this.lon0) * this.mx;
+    this.originY = (bounds.south - this.lat0) * this.my;
 
     for (const raw of data.ways) {
       const way: RoadWay = {
@@ -253,7 +275,8 @@ export class RoadGraph {
   }
 
   private cellKey(cx: number, cy: number): number {
-    return cy * this.cols + cx;
+    // Offset so slightly-out-of-bounds cells still hash uniquely.
+    return (cy + 10_000) * 100_000 + (cx + 10_000);
   }
 }
 

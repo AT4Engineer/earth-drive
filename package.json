@@ -11,7 +11,10 @@
     "typecheck": "tsc --noEmit",
     "write-env": "bash scripts/write-env.sh",
     "screenshots": "node scripts/capture-screenshots.mjs",
-    "extract-roads": "node scripts/extract-kingsport-roads.mjs"
+    "extract-roads": "node scripts/extract-kingsport-roads.mjs",
+    "build-road-tiles": "node scripts/build-road-tiles.mjs",
+    "perf-drive": "node scripts/perf-drive.mjs",
+    "screenshots:m3": "node scripts/capture-screenshots.mjs --m3"
   },
   "dependencies": {
     "cesium": "^1.147.0"

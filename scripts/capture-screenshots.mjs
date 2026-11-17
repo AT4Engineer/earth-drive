@@ -5,7 +5,7 @@ import { chromium } from "playwright";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const OUT_DIR = path.join(ROOT, "screenshots");
-const URL = process.env.EARTH_DRIVE_URL ?? "http://localhost:5173/";
+const URL = process.env.EARTH_DRIVE_URL ?? (process.argv.includes("--m3") || process.env.EARTH_DRIVE_SHOTS === "m3" ? "http://localhost:5173/?debug=1" : "http://localhost:5173/");
 
 const LAUNCH_ARG_SETS = [
   [
@@ -142,6 +142,74 @@ async function launchWithWebGL() {
   throw lastError ?? new Error("Could not launch Chromium with WebGL");
 }
 
+
+async function captureMilestone3(page, log, gl, args) {
+  if (await renderingStopped(page)) {
+    throw new Error("Cesium rendering stopped before captures");
+  }
+  const buildingsReady = await waitForIonBuildings(page);
+  process.stdout.write(`OSM Buildings ready: ${buildingsReady}\n`);
+
+  await page.evaluate(() => {
+    window.earthDrive.setLocalTime("2026-11-17T14:00:00-05:00", true);
+  });
+
+  async function teleportAndWait(id) {
+    const ok = await page.evaluate(async (spot) => {
+      window.earthDrive.setCameraMode("chase");
+      return window.earthDrive.teleportTo(spot);
+    }, id);
+    process.stdout.write(`${id} teleport: ${ok}\n`);
+    try {
+      await page.waitForFunction(
+        () => window.earthDrive?.viewer?.scene?.globe?.tilesLoaded === true,
+        { timeout: 8000 },
+      );
+    } catch {
+      // tilesLoaded often stays false while streaming; a short wait is enough.
+    }
+    await sleep(6000);
+    return ok;
+  }
+
+  const i26 = await teleportAndWait("i26");
+  const i26Path = path.join(OUT_DIR, "drive-i26-johnson-city.png");
+  await page.screenshot({ path: i26Path, type: "png" });
+
+  const i81 = await teleportAndWait("i81");
+  const i81Path = path.join(OUT_DIR, "drive-i81-virginia.png");
+  await page.screenshot({ path: i81Path, type: "png" });
+
+  if (await renderingStopped(page)) {
+    throw new Error("Cesium rendering stopped during captures");
+  }
+
+  const state = await page.evaluate(() => ({
+    mode: window.earthDrive.mode,
+    imagery: window.earthDrive.imagery,
+    terrain: window.earthDrive.terrain,
+    badge: document.getElementById("mode-badge")?.textContent ?? "",
+    drive: window.earthDrive.getDriveState(),
+    tiles: window.earthDrive.getTileStats(),
+  }));
+  state.entered = { i26, i81 };
+  state.buildingsReady = buildingsReady;
+
+  const report = {
+    url: URL,
+    webgl: gl,
+    launchArgs: args,
+    state,
+    screenshots: [i26Path, i81Path],
+    ionRequestCount: log.ionRequests.length,
+    ionResponseCount: log.ionResponses.length,
+    pageErrors: log.pageErrors,
+    console: log.console.filter((c) => c.type !== "warning"),
+  };
+  await writeFile(path.join(OUT_DIR, "capture-log.json"), JSON.stringify(report, null, 2));
+  console.log(JSON.stringify(report, null, 2));
+}
+
 async function main() {
   await mkdir(OUT_DIR, { recursive: true });
   const log = { console: [], pageErrors: [], ionRequests: [], ionResponses: [] };
@@ -153,7 +221,12 @@ async function main() {
     process.stdout.write(`opening ${URL}\n`);
     await page.goto(URL, { waitUntil: "domcontentloaded", timeout: 30000 });
     await waitForMap(page);
-    process.stdout.write("map ready, capturing street-level drive shots\n");
+    const m3 = process.argv.includes("--m3") || process.env.EARTH_DRIVE_SHOTS === "m3";
+    process.stdout.write(`map ready, capturing ${m3 ? "streaming (m3)" : "street-level"} shots\n`);
+    if (m3) {
+      await captureMilestone3(page, log, gl, args);
+      return;
+    }
     if (await renderingStopped(page)) {
       throw new Error("Cesium rendering stopped before captures");
     }

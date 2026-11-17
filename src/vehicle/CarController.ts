@@ -18,7 +18,8 @@ import {
 import type { FlyController } from "../camera/FlyController";
 import { CHASE_CAM, NIGHT_HOURS, SEDAN_HEADING_OFFSET_RAD, START, TIME_ZONE, VEHICLE } from "../config";
 import type { Hud } from "../hud/Hud";
-import { RoadGraph, type RoadHit } from "../roads/RoadGraph";
+import type { RoadHit, RoadQuery } from "../roads/RoadGraph";
+import type { RoadNetwork } from "../roads/RoadNetwork";
 import {
   BicycleVehicle,
   normalizeHeading,
@@ -101,7 +102,8 @@ export class CarController {
   private readonly viewer: Viewer;
   private readonly fly: FlyController;
   private readonly hud: Hud;
-  private readonly graph: RoadGraph;
+  private readonly graph: RoadQuery;
+  private readonly network?: RoadNetwork;
   private readonly keys = new Set<string>();
   private readonly bodyPosition = new ConstantPositionProperty();
   private readonly bodyOrientation = new ConstantProperty(Quaternion.IDENTITY);
@@ -126,11 +128,12 @@ export class CarController {
   private lastLon: number = START.longitude;
   private lastLat: number = START.latitude;
 
-  constructor(viewer: Viewer, fly: FlyController, hud: Hud, graph: RoadGraph) {
+  constructor(viewer: Viewer, fly: FlyController, hud: Hud, graph: RoadQuery, network?: RoadNetwork) {
     this.viewer = viewer;
     this.fly = fly;
     this.hud = hud;
     this.graph = graph;
+    this.network = network;
     this.origin = new FloatingOrigin(
       START.longitude,
       START.latitude,
@@ -180,6 +183,7 @@ export class CarController {
     const lon = options?.longitude ?? CesiumMath.toDegrees(fromCam.longitude);
     const lat = options?.latitude ?? CesiumMath.toDegrees(fromCam.latitude);
     const headingHint = options?.heading ?? this.viewer.camera.heading;
+    if (this.network) await this.network.setCenter(lon, lat, true);
     const hit = this.graph.nearest(lon, lat, options?.searchRadiusM ?? 400, headingHint);
     if (!hit) {
       console.warn("No road nearby to spawn the car.");
@@ -303,6 +307,7 @@ export class CarController {
     this.vehicle.step(dt, this.readInput());
     this.maybeRebase();
     this.followTerrainAndRoad();
+    this.maybeLoadRoadTiles();
     this.updateVisual();
     this.updateCamera(dt);
     this.hud.setDriveState(this.getState());
@@ -356,6 +361,11 @@ export class CarController {
     this.vehicle.road = hit;
   }
 
+  /**
+   * Rebase the local ENU origin when the car has moved ~2 km. Camera and car
+   * positions are computed in ECEF (float64) every frame, so this does not
+   * pop the camera. Lon/lat and ECEF stay in double precision out past 100 km.
+   */
   private maybeRebase(): void {
     if (this.origin.horizontalRange(this.vehicle.east, this.vehicle.north) < VEHICLE.originRebaseM) {
       return;
@@ -582,7 +592,14 @@ export class CarController {
       CHASE_CAM.minClearanceM;
     try {
       const sampled = this.viewer.scene.sampleHeight(carto);
-      if (sampled !== undefined && Number.isFinite(sampled)) {
+      const globeBase = globeH !== undefined && Number.isFinite(globeH) ? globeH : this.height;
+      // Ignore spikes from road ribbons or streaming tiles (they can lift the
+      // chase cam tens of meters and look straight down at a dark sheet).
+      if (
+        sampled !== undefined &&
+        Number.isFinite(sampled) &&
+        sampled < globeBase + 25
+      ) {
         minH = Math.max(minH, sampled + CHASE_CAM.minClearanceM);
       }
     } catch {
@@ -604,5 +621,45 @@ export class CarController {
     const horiz = Math.hypot(local.x, local.y);
     const pitch = Math.atan2(local.z, horiz);
     return { heading, pitch };
+  }
+
+  private maybeLoadRoadTiles(): void {
+    if (!this.network) return;
+    void this.network.setCenter(this.lastLon, this.lastLat);
+  }
+
+  /**
+   * Walk along the nearest road by `meters` (headless long-drive sim).
+   * Returns false if no road is nearby at the start.
+   */
+  async advanceAlongRoad(meters: number): Promise<boolean> {
+    const stepM = 40;
+    let remaining = meters;
+    let heading = this.vehicle.heading;
+    let moved = false;
+    while (remaining > 0) {
+      const step = Math.min(stepM, remaining);
+      const hit = this.graph.nearest(this.lastLon, this.lastLat, 80, heading);
+      if (!hit) return moved;
+      heading = hit.heading;
+      const mx = 111320 * Math.cos((hit.latitude * Math.PI) / 180);
+      const lon = hit.longitude + (Math.sin(heading) * step) / mx;
+      const lat = hit.latitude + (Math.cos(heading) * step) / 110540;
+      this.height = this.sampleHeight(lon, lat) ?? this.height;
+      this.origin.rebase(lon, lat, this.height);
+      this.originHeight = this.height;
+      this.vehicle.reset(0, 0, heading, this.vehicle.speed);
+      this.lastLon = lon;
+      this.lastLat = lat;
+      this.attachRoad(hit);
+      this.camInitialized = true;
+      if (this.network) await this.network.setCenter(lon, lat);
+      this.updateVisual();
+      this.updateCamera(1);
+      remaining -= step;
+      moved = true;
+    }
+    this.hud.setDriveState(this.getState());
+    return moved;
   }
 }

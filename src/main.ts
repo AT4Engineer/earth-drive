@@ -27,6 +27,8 @@ import {
   START,
   STONE_DRIVE,
   TIME_ZONE,
+  DEBUG_TELEPORTS,
+  isDebugEnabled,
   initialBearingRadians,
   startCameraHeightM,
 } from "./config";
@@ -39,8 +41,11 @@ import {
 import { Hud } from "./hud/Hud";
 import { isGoogleRoadsEnabled } from "./roads/googleRoutes";
 import { addRoadOverlay } from "./roads/RoadOverlay";
+import { RoadNetwork } from "./roads/RoadNetwork";
+import type { TileLoadEvent, TileStats } from "./roads/RoadNetwork";
 import { RoadGraph } from "./roads/RoadGraph";
 import { CarController, type CameraMode } from "./vehicle/CarController";
+import { mountDebugMenu } from "./debug/DebugMenu";
 
 // Only use Cesium ion when a token is configured (never print it).
 const ionToken = import.meta.env.VITE_CESIUM_ION_TOKEN?.trim() ?? "";
@@ -75,6 +80,10 @@ export type EarthDriveApi = {
   ionBuildingsLoaded: boolean;
   /** Set the simulation clock to a local/ISO time (used for night screenshots). */
   setLocalTime: (iso: string, freeze?: boolean) => void;
+  teleportTo: (idOrCoords: string | { longitude: number; latitude: number; heading?: number; speedMph?: number }) => Promise<boolean>;
+  advanceAlongRoad: (meters: number) => Promise<boolean>;
+  getTileStats: () => TileStats | undefined;
+  getTileEvents: () => TileLoadEvent[];
 };
 
 declare global {
@@ -248,6 +257,7 @@ let terrainMode: TerrainMode = "ellipsoid";
 let imageryMode: ImageryMode | "google" = "satellite";
 let ionBuildingsLoaded = false;
 let imageryControls: ImageryToggle | undefined;
+let roadNetwork: RoadNetwork | undefined;
 
 async function loadGoogleTiles(): Promise<boolean> {
   if (!apiKey) return false;
@@ -371,13 +381,27 @@ async function setDowntownLowView(viewer: Viewer): Promise<void> {
 
 async function setupDriving(): Promise<void> {
   try {
-    const graph = await RoadGraph.load("/data/kingsport-roads.json");
-    const count = await addRoadOverlay(viewer, graph);
-    console.info(`Loaded ${graph.ways.length} OSM ways, drew ${count} road overlays.`);
-    if (isGoogleRoadsEnabled()) {
-      console.info("Google Roads/Routes key is present but that path is stubbed; using the local OSM graph.");
+    const network = new RoadNetwork(viewer);
+    const ok = await network.initialize();
+    if (ok) {
+      roadNetwork = network;
+      await network.setCenter(START.longitude, START.latitude, { force: true, awaitOverlays: false });
+      console.info("Road streaming ready.", network.getStats());
+      car = new CarController(viewer, fly, hud, network, network);
+    } else {
+      const graph = await RoadGraph.load("/data/kingsport-roads.json");
+      const overlay = await addRoadOverlay(viewer, graph);
+      console.info(`Tile manifest missing; loaded local graph (${graph.ways.length} ways, ${overlay.count} overlays).`);
+      car = new CarController(viewer, fly, hud, graph);
     }
-    car = new CarController(viewer, fly, hud, graph);
+    if (isGoogleRoadsEnabled()) {
+      console.info("Google Roads/Routes key is present but that path is stubbed; using the OSM road tiles.");
+    }
+    if (isDebugEnabled()) {
+      mountDebugMenu((id) => {
+        void teleportTo(id);
+      });
+    }
   } catch (error) {
     console.warn("Road graph unavailable; driving disabled.", error);
   }
@@ -430,6 +454,40 @@ function applyNightLook(): void {
   }
 }
 
+
+async function teleportTo(
+  idOrCoords: string | { longitude: number; latitude: number; heading?: number; speedMph?: number },
+): Promise<boolean> {
+  if (!car) return false;
+  let longitude: number;
+  let latitude: number;
+  let speedMph = 60;
+  let heading: number | undefined;
+  if (typeof idOrCoords === "string") {
+    const spot = DEBUG_TELEPORTS.find((t) => t.id === idOrCoords);
+    if (!spot) {
+      console.warn("Unknown teleport id", idOrCoords);
+      return false;
+    }
+    longitude = spot.longitude;
+    latitude = spot.latitude;
+    speedMph = spot.speedMph;
+  } else {
+    longitude = idOrCoords.longitude;
+    latitude = idOrCoords.latitude;
+    heading = idOrCoords.heading;
+    if (idOrCoords.speedMph !== undefined) speedMph = idOrCoords.speedMph;
+  }
+  if (roadNetwork) await roadNetwork.setCenter(longitude, latitude, true);
+  return car.enterCar({
+    longitude,
+    latitude,
+    heading,
+    speedMps: speedMph / 2.236936,
+    searchRadiusM: 400,
+  });
+}
+
 function setLocalTime(iso: string, freeze = true): void {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
@@ -459,7 +517,12 @@ window.earthDrive = {
     enterAt(DOWNTOWN_INTERSECTION.longitude, DOWNTOWN_INTERSECTION.latitude, speedMph),
   ionBuildingsLoaded,
   setLocalTime,
+  teleportTo,
+  advanceAlongRoad: (meters) => car?.advanceAlongRoad(meters) ?? Promise.resolve(false),
+  getTileStats: () => roadNetwork?.getStats(),
+  getTileEvents: () => roadNetwork?.events ?? [],
 };
+
 
 void ready.then(() => {
   if (!window.earthDrive) return;

@@ -1,5 +1,5 @@
 {
-  "url": "http://localhost:5173/",
+  "url": "http://localhost:5173/?debug=1",
   "webgl": {
     "ok": true,
     "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)"
@@ -17,43 +17,97 @@
     "imagery": "satellite",
     "terrain": "ion",
     "badge": "Free map mode (Satellite, Cesium terrain + buildings)",
-    "globeShow": true,
-    "ionBuildingsLoaded": true,
     "drive": {
       "driving": true,
-      "speedMph": 39.69016856089587,
-      "roadName": "West Stone Drive (US 11W)",
-      "speedLimitMph": 55,
+      "speedMph": 66.60988363622147,
+      "roadName": "I 81;US 58",
+      "speedLimitMph": 70,
       "speeding": false,
       "cameraMode": "chase",
       "offRoad": false,
-      "longitude": -82.56158426232724,
-      "latitude": 36.559776043069775,
-      "heading": 4.693625641702109,
-      "gear": "3",
-      "rpm": 3430.210679789477,
-      "headlights": true
+      "longitude": -81.96448072941533,
+      "latitude": 36.70014135566304,
+      "heading": 4.397990312731501,
+      "gear": "4",
+      "rpm": 4875.747867738222,
+      "headlights": false
+    },
+    "tiles": {
+      "loaded": 48,
+      "overlays": 27,
+      "inflight": 0,
+      "ring": 2,
+      "cache": 48,
+      "evictions": 30,
+      "loads": 78,
+      "failed": 0,
+      "lastCenter": {
+        "longitude": -81.9632092067907,
+        "latitude": 36.700501690773386
+      },
+      "keys": [
+        "12/1111/1602",
+        "12/1112/1602",
+        "12/1113/1602",
+        "12/1109/1603",
+        "12/1110/1603",
+        "12/1111/1603",
+        "12/1112/1603",
+        "12/1113/1603",
+        "12/1109/1604",
+        "12/1110/1604",
+        "12/1111/1604",
+        "12/1113/1604",
+        "12/1112/1604",
+        "12/1109/1605",
+        "12/1110/1605",
+        "12/1111/1605",
+        "12/1112/1605",
+        "12/1113/1605",
+        "12/1115/1596",
+        "12/1116/1596",
+        "12/1117/1596",
+        "12/1113/1597",
+        "12/1114/1597",
+        "12/1115/1597",
+        "12/1116/1597",
+        "12/1117/1597",
+        "12/1113/1598",
+        "12/1114/1598",
+        "12/1115/1598",
+        "12/1116/1598",
+        "12/1117/1598",
+        "12/1113/1599",
+        "12/1114/1599",
+        "12/1115/1599",
+        "12/1116/1599",
+        "12/1117/1599",
+        "12/1113/1600",
+        "12/1114/1600",
+        "12/1115/1600",
+        "12/1116/1600",
+        "12/1117/1600",
+        "12/1109/1606",
+        "12/1110/1606",
+        "12/1111/1606",
+        "12/1112/1606",
+        "12/1113/1606",
+        "12/1113/1596",
+        "12/1114/1596"
+      ]
     },
     "entered": {
-      "stone": true,
-      "downtown": true,
-      "night": true
+      "i26": true,
+      "i81": true
     },
     "buildingsReady": true
   },
   "screenshots": [
-    "/workspace/earth-drive/screenshots/drive-stone-drive.png",
-    "/workspace/earth-drive/screenshots/drive-downtown.png",
-    "/workspace/earth-drive/screenshots/drive-night-headlights.png"
+    "/workspace/earth-drive/screenshots/drive-i26-johnson-city.png",
+    "/workspace/earth-drive/screenshots/drive-i81-virginia.png"
   ],
-  "ionRequestCount": 632,
-  "ionResponseCount": 627,
-  "ionEndpointSamples": [
-    "https://api.cesium.com/v1/assets/1/endpoint?access_token=REDACTED",
-    "https://assets.ion.cesium.com/us-east-1/asset_depot/1/CesiumWorldTerrain/v1.2/layer.json",
-    "https://api.cesium.com/v1/assets/96188/endpoint?access_token=REDACTED",
-    "https://assets.ion.cesium.com/us-east-1/asset_depot/96188/OpenStreetMap/CWT/2026-06-08/tileset.json?v=20"
-  ],
+  "ionRequestCount": 1201,
+  "ionResponseCount": 1201,
   "pageErrors": [],
   "console": [
     {
@@ -78,7 +132,11 @@
     },
     {
       "type": "info",
-      "text": "Loaded 8947 OSM ways, drew 3845 road overlays."
+      "text": "Road tiles: z12, 5995 tiles in manifest."
+    },
+    {
+      "type": "info",
+      "text": "Road streaming ready. {loaded: 25, overlays: 0, inflight: 0, ring: 2, cache: 48}"
     }
   ]
 }

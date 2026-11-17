@@ -134,3 +134,34 @@ export const VEHICLE = {
 /** Cesium ion assets used only when VITE_CESIUM_ION_TOKEN is set. */
 export const ION_TERRAIN_ASSET_ID = 1; // Cesium World Terrain
 export const ION_OSM_BUILDINGS_ASSET_ID = 96188; // Cesium OSM Buildings
+
+
+/** Debug-only teleports (?debug). I-26 near Johnson City and I-81 in Virginia. */
+export const DEBUG_TELEPORTS = [
+  {
+    id: "i26",
+    name: "I-26 near Johnson City",
+    latitude: 36.315942,
+    longitude: -82.347212,
+    speedMph: 70,
+  },
+  {
+    id: "i81",
+    name: "I-81 in Virginia",
+    latitude: 36.700507,
+    longitude: -81.963193,
+    speedMph: 70,
+  },
+  {
+    id: "kingsport",
+    name: "West Stone Drive",
+    latitude: 36.559778,
+    longitude: -82.561455,
+    speedMph: 48,
+  },
+] as const;
+
+export function isDebugEnabled(): boolean {
+  if (typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).has("debug");
+}

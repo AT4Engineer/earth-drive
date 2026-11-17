@@ -182,3 +182,42 @@ body {
   pointer-events: none;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
+
+
+#debug-menu {
+  position: absolute;
+  left: 12px;
+  bottom: 52px;
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(8, 12, 20, 0.78);
+  border: 1px solid rgba(255, 210, 90, 0.35);
+  color: #fff6d8;
+  font-size: 12px;
+  pointer-events: auto;
+}
+
+.debug-menu__title {
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #ffd56a;
+}
+
+#debug-menu button {
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  border-radius: 6px;
+  padding: 6px 8px;
+  text-align: left;
+}
+
+#debug-menu button:hover {
+  background: rgba(255, 213, 106, 0.25);
+}
