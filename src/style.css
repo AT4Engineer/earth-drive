@@ -107,6 +107,19 @@ body {
   text-transform: none;
 }
 
+/* .hud__stats div { display:grid } would otherwise override [hidden]. */
+.hud--driving [data-hud="spd-row"],
+.hud--driving [data-hud="cruise-row"] {
+  display: none !important;
+}
+
+.hud:not(.hud--driving) [data-hud="drive-spd-row"],
+.hud:not(.hud--driving) [data-hud="road-row"],
+.hud:not(.hud--driving) [data-hud="heading-row"],
+.hud:not(.hud--driving) [data-hud="gear-row"] {
+  display: none !important;
+}
+
 .hud--driving .hud__stats [data-hud="drive-spd"] {
   font-size: 20px;
   font-weight: 700;

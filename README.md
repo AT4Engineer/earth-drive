@@ -74,7 +74,7 @@ Drive mode:
 - **C** — cycle chase / hood camera
 - **F** — exit the car back to fly mode
 
-The HUD shows latitude, longitude, altitude (height above the WGS84 ellipsoid), and the local Kingsport clock (`America/New_York`). In the car it also shows speed in **mph**, the current road name, a US-style speed-limit sign, and a **SPEEDING** warning when you are over the limit. Lighting follows the real current time of day.
+The HUD shows latitude, longitude, altitude (height above the WGS84 ellipsoid), and the local Kingsport clock (`America/New_York`). Fly speed and cruise rows are hidden while driving; the drive HUD shows speed in **mph**, the current road name, a compass heading, an estimated gear/RPM, a US-style speed-limit sign, and a **SPEEDING** warning when you are over the limit. Lighting follows the simulation clock (real time of day, unless a screenshot hook sets it).
 
 Cesium’s credit display is left visible so required attribution can appear (`showCreditsOnScreen` is also set on the Google tileset).
 
@@ -84,8 +84,8 @@ Used automatically when no Google key is set:
 
 | Layer | Source |
 | --- | --- |
-| Streets | OpenStreetMap raster tiles (`tile.openstreetmap.org`) with on-screen credit **© OpenStreetMap contributors** |
-| Satellite | Esri World Imagery (`services.arcgisonline.com`, no key) with credit **Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community**. Toggle with **M**. |
+| Streets | OpenStreetMap raster tiles (`tile.openstreetmap.org`, max zoom 18) with on-screen credit **© OpenStreetMap contributors**. Used automatically when flying above ~1 km AGL. |
+| Satellite | Esri World Imagery (`services.arcgisonline.com`, no key, max zoom 18 so street level does not overmagnify into white), with credit **Sources: Esri, Maxar, Earthstar Geographics, and the GIS User Community**. Selected automatically while driving or below ~1 km AGL, with OSM drawn on top at low alpha for labels. Toggle with **M** (locks a manual mode). |
 | Terrain | Cesium World Terrain when `VITE_CESIUM_ION_TOKEN` is set. Otherwise [AWS Open Data Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) in Terrarium PNG encoding (`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png`), zoom 0–15. If those tiles cannot be fetched, the app falls back to a smooth ellipsoid and the badge notes that. |
 | Buildings | Cesium OSM Buildings when an ion token is set. Otherwise an optional extrusion of OSM building footprints from the Overpass API for a small bbox around the start pose (one fetch per session). Skipped quietly if Overpass is down or rate-limits. |
 | Roads | Static OSM extract in `public/data/kingsport-roads.json` (ODbL). See below. |
@@ -107,9 +107,9 @@ Road data is **not** fetched live from Overpass. Instead:
 2. Run `npm run extract-roads` (Node streaming PBF parser). It clips highway ways to the Kingsport bbox (36.47–36.60° N, 82.65–82.45° W) and writes a compact graph to `public/data/kingsport-roads.json` (~2.5 MiB, highway class, name, ref, oneway, lanes, maxspeed).
 3. Missing `maxspeed` tags are filled with US city defaults: living_street/service 15 mph, residential/unclassified 25, tertiary 35, secondary 40, primary 50, trunk 55, motorway 70 (links slightly lower).
 
-The on-screen credit includes **Road data © OpenStreetMap contributors (ODbL)**. Roads are also drawn as a subtle overlay draped to sampled terrain heights (service alleys omitted from the overlay only).
+The on-screen credit includes **Road data © OpenStreetMap contributors (ODbL)**. Roads are drawn as dark asphalt ribbons (width from `lanes` or highway class) hugged to sampled terrain, with dashed center-line markings on major roads (service alleys omitted).
 
-The car uses a **custom bicycle / Ackermann model** in a local ENU frame around a floating origin (rebased after ~2 km; geographic/ECEF positions stay in double precision). Mass, power, drag, rolling resistance, braking, and speed-sensitive steering are sedan-like. Height is sampled from the active Cesium terrain provider (World Terrain when an ion token is set, otherwise AWS Terrarium). The car is gently sprung toward the nearest road centerline (not teleported) and can leave the pavement at a reduced off-road cap (~25 mph).
+The car uses a **custom bicycle / Ackermann model** in a local ENU frame around a floating origin (rebased after ~2 km; geographic/ECEF positions stay in double precision). Tuned for about **8–9 s 0–60 mph**, a **~120 mph** top speed, and **60–0 in ~40 m**. Height is sampled from the active Cesium terrain provider (World Terrain when an ion token is set, otherwise AWS Terrarium). The car is gently sprung toward the nearest road centerline (not teleported) and can leave the pavement at a reduced off-road cap (~25 mph). A bright orange box-sedan glTF with a yellow silhouette stays visible in chase cam; headlights (emissive lamps plus beams) come on after local dusk. The chase camera lags behind the car and lifts to clear terrain and 3D buildings.
 
 A Google Roads / Routes snap is **stubbed** in `src/roads/googleRoutes.ts` behind the Maps API key flag and is not called in milestone 2.
 
@@ -133,11 +133,12 @@ src/freeMap/imagery.ts              OSM + Esri imagery and M toggle
 src/freeMap/terrariumTerrain.ts     AWS Terrarium heightmaps
 src/freeMap/buildings.ts            Optional Overpass building footprints
 src/roads/RoadGraph.ts              Static OSM graph and nearest-segment query
-src/roads/RoadOverlay.ts            Terrain-draped road polylines
+src/roads/RoadOverlay.ts            Terrain-hugging asphalt ribbons and lane markings
 src/roads/googleRoutes.ts           Stub for a future Google Roads/Routes path
 src/vehicle/BicycleVehicle.ts       Bicycle-model physics
 src/vehicle/FloatingOrigin.ts       Local ENU frame with rebase
-src/vehicle/CarController.ts        Enter/exit, input, cameras, terrain clamp
+src/vehicle/CarController.ts        Enter/exit, input, lagged chase cam, sedan model
+public/models/sedan.gltf            Simple box-sedan (bright paint, lights)
 public/data/kingsport-roads.json    Extracted Kingsport highway graph (ODbL)
 scripts/extract-kingsport-roads.mjs Road pipeline
 ```

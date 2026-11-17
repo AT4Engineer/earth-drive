@@ -22,6 +22,29 @@ export const DOWNTOWN = {
 /** Kingsport local time zone. */
 export const TIME_ZONE = "America/New_York";
 
+/** Switch to satellite imagery at or below this camera height AGL, and while driving. */
+export const STREET_LEVEL_AGL_M = 1000;
+
+/** Local hours (America/New_York) when headlights turn on. */
+export const NIGHT_HOURS = { from: 17, until: 7 } as const;
+
+/** glTF +Z forward is entity +X after Cesium's Y-up conversion; yaw so length follows heading. */
+export const SEDAN_HEADING_OFFSET_RAD = -Math.PI / 2;
+
+export const CHASE_CAM = {
+  backM: 20,
+  upM: 11,
+  lookAheadM: 3,
+  pitchDegrees: -18,
+  /** Lower = more lag / smoother follow. */
+  lagPerSec: 2.2,
+  headingLagPerSec: 3.2,
+  minClearanceM: 3.2,
+  speedBackGain: 0.22,
+  speedUpGain: 0.08,
+} as const;
+
+
 export const FLY = {
   defaultSpeedMps: 40,
   minSpeedMps: 2,
@@ -86,11 +109,12 @@ export const VEHICLE = {
   heightM: 1.45,
   /** Peak mechanical power. */
   powerW: 140_000,
-  /** Longitudinal acceleration cap (~0–60 mph in ~8 s). */
-  maxAccelMps2: 3.6,
-  maxBrakeMps2: 8.5,
+  /** Longitudinal acceleration cap (~0–60 mph in ~8.4 s after drag). */
+  maxAccelMps2: 3.4,
+  /** ~60–0 in 40 m with drag and rolling resistance. */
+  maxBrakeMps2: 8.8,
   handbrakeMps2: 11,
-  maxSpeedMps: 54, // ~120 mph, drag and power roll-off keep it lower
+  maxSpeedMps: 54, // ~120 mph; power roll-off only in the last 4%
   maxReverseMps: 8.9, // 20 mph
   maxSteerRad: (35 * Math.PI) / 180,
   steerResponse: 7,

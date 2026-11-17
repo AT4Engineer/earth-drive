@@ -14,41 +14,46 @@
   ],
   "state": {
     "mode": "free",
-    "imagery": "osm",
+    "imagery": "satellite",
     "terrain": "ion",
-    "badge": "Free map mode (OSM, Cesium terrain + buildings)",
+    "badge": "Free map mode (Satellite, Cesium terrain + buildings)",
     "globeShow": true,
     "ionBuildingsLoaded": true,
     "drive": {
       "driving": true,
-      "speedMph": 41.75166572645812,
-      "roadName": "Broad Street",
-      "speedLimitMph": 35,
-      "speeding": true,
-      "cameraMode": "hood",
+      "speedMph": 39.69016856089587,
+      "roadName": "West Stone Drive (US 11W)",
+      "speedLimitMph": 55,
+      "speeding": false,
+      "cameraMode": "chase",
       "offRoad": false,
-      "longitude": -82.55862400271253,
-      "latitude": 36.54899596469052,
-      "heading": 3.7531735534192805
+      "longitude": -82.56158426232724,
+      "latitude": 36.559776043069775,
+      "heading": 4.693625641702109,
+      "gear": "3",
+      "rpm": 3430.210679789477,
+      "headlights": true
     },
     "entered": {
       "stone": true,
       "downtown": true,
-      "speedLimit": true
+      "night": true
     },
     "buildingsReady": true
   },
   "screenshots": [
-    "/workspace/earth-drive/screenshots/kingsport-buildings.png",
     "/workspace/earth-drive/screenshots/drive-stone-drive.png",
     "/workspace/earth-drive/screenshots/drive-downtown.png",
-    "/workspace/earth-drive/screenshots/drive-speed-limit.png"
+    "/workspace/earth-drive/screenshots/drive-night-headlights.png"
   ],
-  "ionRequestCount": 862,
-  "ionResponseCount": 844,
-  "ionStatusCounts": {
-    "200": 844
-  },
+  "ionRequestCount": 632,
+  "ionResponseCount": 627,
+  "ionEndpointSamples": [
+    "https://api.cesium.com/v1/assets/1/endpoint?access_token=REDACTED",
+    "https://assets.ion.cesium.com/us-east-1/asset_depot/1/CesiumWorldTerrain/v1.2/layer.json",
+    "https://api.cesium.com/v1/assets/96188/endpoint?access_token=REDACTED",
+    "https://assets.ion.cesium.com/us-east-1/asset_depot/96188/OpenStreetMap/CWT/2026-06-08/tileset.json?v=20"
+  ],
   "pageErrors": [],
   "console": [
     {
@@ -75,11 +80,5 @@
       "type": "info",
       "text": "Loaded 8947 OSM ways, drew 3845 road overlays."
     }
-  ],
-  "ionEndpointSamples": [
-    "https://api.cesium.com/v1/assets/1/endpoint?access_token=REDACTED",
-    "https://assets.ion.cesium.com/us-east-1/asset_depot/1/CesiumWorldTerrain/v1.2/layer.json",
-    "https://api.cesium.com/v1/assets/96188/endpoint?access_token=REDACTED",
-    "https://assets.ion.cesium.com/us-east-1/asset_depot/96188/OpenStreetMap/CWT/2026-06-08/tileset.json?v=20"
   ]
 }

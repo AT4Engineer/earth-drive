@@ -31,7 +31,7 @@ import {
   startCameraHeightM,
 } from "./config";
 import { loadOsmBuildings } from "./freeMap/buildings";
-import { addFreeImagery, type ImageryMode } from "./freeMap/imagery";
+import { addFreeImagery, type ImageryMode, type ImageryToggle } from "./freeMap/imagery";
 import {
   createTerrariumTerrainProvider,
   probeTerrarium,
@@ -73,6 +73,8 @@ export type EarthDriveApi = {
   enterStoneDrive: (speedMph?: number) => Promise<boolean>;
   enterDowntownIntersection: (speedMph?: number) => Promise<boolean>;
   ionBuildingsLoaded: boolean;
+  /** Set the simulation clock to a local/ISO time (used for night screenshots). */
+  setLocalTime: (iso: string, freeze?: boolean) => void;
 };
 
 declare global {
@@ -228,12 +230,24 @@ if (!hudRoot) {
   throw new Error("Missing #hud element");
 }
 const hud = new Hud(hudRoot, fly, TIME_ZONE);
+hud.setClockSource(() => JulianDate.toDate(viewer.clock.currentTime));
+
+viewer.clock.onTick.addEventListener(() => {
+  if (!imageryControls) return;
+  const c = viewer.camera.positionCartographic;
+  const ground = viewer.scene.globe.getHeight(c);
+  const agl =
+    c.height - (ground !== undefined && Number.isFinite(ground) ? ground : START.groundEllipsoidHeightM);
+  imageryControls.updateAuto(agl, Boolean(car?.driving));
+  applyNightLook();
+});
 
 let car: CarController | undefined;
 let mapMode: MapMode = "free";
 let terrainMode: TerrainMode = "ellipsoid";
-let imageryMode: ImageryMode | "google" = "osm";
+let imageryMode: ImageryMode | "google" = "satellite";
 let ionBuildingsLoaded = false;
+let imageryControls: ImageryToggle | undefined;
 
 async function loadGoogleTiles(): Promise<boolean> {
   if (!apiKey) return false;
@@ -287,13 +301,13 @@ async function enableFreeMap(): Promise<void> {
     console.warn("AWS Terrarium terrain tiles were unavailable; using ellipsoid terrain.");
   }
 
-  addFreeImagery(viewer, (mode) => {
+  imageryControls = addFreeImagery(viewer, (mode) => {
     imageryMode = mode;
     setModeBadge(badgeText(mode, terrainMode));
     if (window.earthDrive) window.earthDrive.imagery = mode;
   });
-  imageryMode = "osm";
-  setModeBadge(badgeText("osm", terrainMode));
+  imageryMode = imageryControls.getMode();
+  setModeBadge(badgeText(imageryControls.getMode(), terrainMode));
   hud.setFreeMapHints(true);
 
   let ionBuildingsOk = false;
@@ -395,6 +409,40 @@ async function enterAt(
   });
 }
 
+function applyNightLook(): void {
+  const date = JulianDate.toDate(viewer.clock.currentTime);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: TIME_ZONE,
+    hour: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 12);
+  const night = hour >= 17 || hour < 7;
+  if (viewer.scene.skyAtmosphere) {
+    viewer.scene.skyAtmosphere.brightnessShift = night ? -0.7 : 0;
+    viewer.scene.skyAtmosphere.saturationShift = night ? -0.15 : 0;
+  }
+  const count = viewer.imageryLayers.length;
+  for (let i = 0; i < count; i += 1) {
+    const layer = viewer.imageryLayers.get(i);
+    layer.brightness = night ? 0.4 : 1;
+    layer.contrast = night ? 1.2 : 1;
+  }
+}
+
+function setLocalTime(iso: string, freeze = true): void {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    console.warn("setLocalTime: invalid date", iso);
+    return;
+  }
+  viewer.clock.shouldAnimate = true;
+  viewer.clock.clockStep = ClockStep.TICK_DEPENDENT;
+  viewer.clock.multiplier = freeze ? 0 : 1;
+  viewer.clock.currentTime = JulianDate.fromDate(date);
+  applyNightLook();
+}
+
 window.earthDrive = {
   viewer,
   mode: mapMode,
@@ -410,6 +458,7 @@ window.earthDrive = {
   enterDowntownIntersection: (speedMph = 28) =>
     enterAt(DOWNTOWN_INTERSECTION.longitude, DOWNTOWN_INTERSECTION.latitude, speedMph),
   ionBuildingsLoaded,
+  setLocalTime,
 };
 
 void ready.then(() => {

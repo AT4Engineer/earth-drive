@@ -153,36 +153,20 @@ async function main() {
     process.stdout.write(`opening ${URL}\n`);
     await page.goto(URL, { waitUntil: "domcontentloaded", timeout: 30000 });
     await waitForMap(page);
-    process.stdout.write("map ready, capturing buildings then drive shots\n");
+    process.stdout.write("map ready, capturing street-level drive shots\n");
     if (await renderingStopped(page)) {
       throw new Error("Cesium rendering stopped before captures");
     }
 
-    process.stdout.write("moving to downtown buildings view\n");
-    let downtownViewSettled = false;
-    await Promise.race([
-      page.evaluate(async () => {
-        await window.earthDrive.setDowntownLowView();
-      }).then(() => {
-        downtownViewSettled = true;
-      }),
-      sleep(20000),
-    ]);
-    if (!downtownViewSettled) {
-      process.stdout.write("setDowntownLowView timed out, continuing\n");
-    }
     const buildingsReady = await waitForIonBuildings(page);
     process.stdout.write(`OSM Buildings ready: ${buildingsReady}\n`);
-    await sleep(3500);
-    const buildingsPath = path.join(OUT_DIR, "kingsport-buildings.png");
-    await page.screenshot({ path: buildingsPath, type: "png" });
 
     const stoneOk = await page.evaluate(async () => {
       window.earthDrive.setCameraMode("chase");
       return window.earthDrive.enterStoneDrive(48);
     });
     process.stdout.write(`Stone Drive enter: ${stoneOk}\n`);
-    await sleep(1500);
+    await sleep(2500);
     const stonePath = path.join(OUT_DIR, "drive-stone-drive.png");
     await page.screenshot({ path: stonePath, type: "png" });
 
@@ -191,18 +175,20 @@ async function main() {
       return window.earthDrive.enterDowntownIntersection(28);
     });
     process.stdout.write(`Downtown enter: ${downtownOk}\n`);
-    await sleep(1200);
+    await sleep(2500);
     const downtownPath = path.join(OUT_DIR, "drive-downtown.png");
     await page.screenshot({ path: downtownPath, type: "png" });
 
-    const limitOk = await page.evaluate(async () => {
-      window.earthDrive.setCameraMode("hood");
-      return window.earthDrive.enterDowntownIntersection(42);
+    process.stdout.write("switching to night for headlights\n");
+    const nightOk = await page.evaluate(async () => {
+      window.earthDrive.setLocalTime("2026-11-17T20:30:00-05:00", true);
+      window.earthDrive.setCameraMode("chase");
+      return window.earthDrive.enterStoneDrive(40);
     });
-    process.stdout.write(`Speed-limit enter: ${limitOk}\n`);
-    await sleep(900);
-    const limitPath = path.join(OUT_DIR, "drive-speed-limit.png");
-    await page.screenshot({ path: limitPath, type: "png" });
+    process.stdout.write(`Night enter: ${nightOk}\n`);
+    await sleep(3000);
+    const nightPath = path.join(OUT_DIR, "drive-night-headlights.png");
+    await page.screenshot({ path: nightPath, type: "png" });
 
     if (await renderingStopped(page)) {
       throw new Error("Cesium rendering stopped during captures");
@@ -217,7 +203,7 @@ async function main() {
       ionBuildingsLoaded: window.earthDrive.ionBuildingsLoaded,
       drive: window.earthDrive.getDriveState(),
     }));
-    state.entered = { stone: stoneOk, downtown: downtownOk, speedLimit: limitOk };
+    state.entered = { stone: stoneOk, downtown: downtownOk, night: nightOk };
     state.buildingsReady = buildingsReady;
 
     const report = {
@@ -225,11 +211,14 @@ async function main() {
       webgl: gl,
       launchArgs: args,
       state,
-      screenshots: [buildingsPath, stonePath, downtownPath, limitPath],
-      ionRequests: log.ionRequests,
-      ionResponses: log.ionResponses,
+      screenshots: [stonePath, downtownPath, nightPath],
+      ionRequestCount: log.ionRequests.length,
+      ionResponseCount: log.ionResponses.length,
+      ionEndpointSamples: log.ionRequests.filter((u) =>
+        u.includes("api.cesium.com") || u.includes("tileset.json") || u.includes("layer.json"),
+      ).slice(0, 6),
       pageErrors: log.pageErrors,
-      console: log.console,
+      console: log.console.filter((c) => c.type !== "warning"),
     };
     await writeFile(
       path.join(OUT_DIR, "capture-log.json"),

@@ -2,10 +2,13 @@ import {
   Cartesian3,
   Cartographic,
   Color,
+  ColorBlendMode,
   ConstantPositionProperty,
   ConstantProperty,
   HeadingPitchRoll,
+  JulianDate,
   Math as CesiumMath,
+  Matrix4,
   Quaternion,
   Transforms,
   type Entity,
@@ -13,10 +16,15 @@ import {
   type Viewer,
 } from "cesium";
 import type { FlyController } from "../camera/FlyController";
-import { START, VEHICLE } from "../config";
+import { CHASE_CAM, NIGHT_HOURS, SEDAN_HEADING_OFFSET_RAD, START, TIME_ZONE, VEHICLE } from "../config";
 import type { Hud } from "../hud/Hud";
 import { RoadGraph, type RoadHit } from "../roads/RoadGraph";
-import { BicycleVehicle, type VehicleInput } from "./BicycleVehicle";
+import {
+  BicycleVehicle,
+  normalizeHeading,
+  shortestAngle,
+  type VehicleInput,
+} from "./BicycleVehicle";
 import { FloatingOrigin } from "./FloatingOrigin";
 
 export type CameraMode = "chase" | "hood";
@@ -32,6 +40,9 @@ export type DriveState = {
   longitude: number;
   latitude: number;
   heading: number;
+  gear: string;
+  rpm: number;
+  headlights: boolean;
 };
 
 const DRIVE_CODES = new Set([
@@ -45,6 +56,38 @@ const DRIVE_CODES = new Set([
   "ArrowRight",
   "Space",
 ]);
+
+const SEDAN_URI = "/models/sedan.gltf";
+const BEAM_COLOR = Color.fromCssColorString("#ffe9a0").withAlpha(0.82);
+const SILHOUETTE = Color.fromCssColorString("#ffe27a");
+
+function powertrain(speedMps: number): { gear: string; rpm: number } {
+  const mph = speedMps * 2.236936;
+  if (mph < -0.8) {
+    return { gear: "R", rpm: Math.min(3500, 900 + Math.abs(mph) * 120) };
+  }
+  if (Math.abs(mph) < 0.8) return { gear: "N", rpm: 800 };
+  const tops = [0, 15, 30, 48, 70, 95, 130];
+  let gear = 1;
+  for (let i = 1; i < tops.length; i += 1) {
+    gear = i;
+    if (mph <= tops[i]!) break;
+  }
+  const lo = tops[gear - 1]!;
+  const hi = tops[gear]!;
+  const t = (mph - lo) / Math.max(hi - lo, 1);
+  return { gear: String(gear), rpm: 900 + t * 4700 };
+}
+
+function isLocalNight(date: Date): boolean {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: TIME_ZONE,
+    hour: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 12);
+  return hour >= NIGHT_HOURS.from || hour < NIGHT_HOURS.until;
+}
 
 /**
  * Enter/exit, input, terrain clamp, road snap, chase/hood cameras, and car mesh.
@@ -62,18 +105,22 @@ export class CarController {
   private readonly keys = new Set<string>();
   private readonly bodyPosition = new ConstantPositionProperty();
   private readonly bodyOrientation = new ConstantProperty(Quaternion.IDENTITY);
-  private readonly cabinPosition = new ConstantPositionProperty();
-  private readonly cabinOrientation = new ConstantProperty(Quaternion.IDENTITY);
-  private readonly body: Entity;
-  private readonly cabin: Entity;
+  private readonly car: Entity;
+  private readonly beamLeft: Entity;
+  private readonly beamRight: Entity;
   private height: number = START.groundEllipsoidHeightM;
   /** Ellipsoid height of the floating origin; ENU 'up' is relative to this. */
   private originHeight: number = START.groundEllipsoidHeightM;
   private lastTickMs: number | undefined;
   private camInitialized = false;
+  private chaseHeading = 0;
   private readonly chasePos = new Cartesian3();
   private readonly tmp = new Cartesian3();
   private readonly tmp2 = new Cartesian3();
+  private readonly tmp3 = new Cartesian3();
+  private readonly tmp4 = new Cartesian3();
+  private readonly enu = new Matrix4();
+  private readonly invEnu = new Matrix4();
   private readonly hpr = new HeadingPitchRoll();
   private readonly quat = new Quaternion();
   private lastLon: number = START.longitude;
@@ -90,30 +137,27 @@ export class CarController {
       START.groundEllipsoidHeightM,
     );
 
-    this.body = viewer.entities.add({
+    this.car = viewer.entities.add({
       name: "Earth Drive car",
       position: this.bodyPosition,
       orientation: this.bodyOrientation,
-      box: {
-        dimensions: new Cartesian3(VEHICLE.widthM, VEHICLE.lengthM, VEHICLE.heightM * 0.55),
-        material: Color.fromCssColorString("#d4552a"),
-        outline: true,
-        outlineColor: Color.fromCssColorString("#3a1510"),
+      model: {
+        uri: SEDAN_URI,
+        minimumPixelSize: 64,
+        maximumScale: 3,
+        silhouetteColor: SILHOUETTE,
+        silhouetteSize: 2.5,
+        color: Color.fromCssColorString("#ff8a3a"),
+        colorBlendMode: ColorBlendMode.HIGHLIGHT,
+        colorBlendAmount: 0.28,
+        runAnimations: false,
+        incrementallyLoadTextures: false,
+        lightColor: Color.WHITE,
       },
       show: false,
     });
-    this.cabin = viewer.entities.add({
-      name: "Earth Drive car cabin",
-      position: this.cabinPosition,
-      orientation: this.cabinOrientation,
-      box: {
-        dimensions: new Cartesian3(VEHICLE.widthM * 0.86, VEHICLE.lengthM * 0.48, VEHICLE.heightM * 0.45),
-        material: Color.fromCssColorString("#1c2630").withAlpha(0.92),
-        outline: true,
-        outlineColor: Color.fromCssColorString("#0b1016"),
-      },
-      show: false,
-    });
+    this.beamLeft = this.makeBeam("headlight-left");
+    this.beamRight = this.makeBeam("headlight-right");
 
     this.onKeyDown = this.onKeyDown.bind(this);
     this.onKeyUp = this.onKeyUp.bind(this);
@@ -151,9 +195,9 @@ export class CarController {
     this.attachRoad(hit);
     this.driving = true;
     this.camInitialized = false;
+    this.chaseHeading = hit.heading;
     this.fly.setEnabled(false);
-    this.body.show = true;
-    this.cabin.show = true;
+    this.car.show = true;
     this.updateVisual();
     this.updateCamera(1);
     this.hud.setDriving(true);
@@ -176,10 +220,13 @@ export class CarController {
       ),
       orientation: {
         heading: this.vehicle.heading,
-        pitch: CesiumMath.toRadians(-35),
+        pitch: CesiumMath.toRadians(-22),
         roll: 0,
       },
     });
+    this.car.show = false;
+    this.beamLeft.show = false;
+    this.beamRight.show = false;
     this.hud.setDriving(false);
   }
 
@@ -196,6 +243,7 @@ export class CarController {
   getState(): DriveState {
     const speedMph = Math.abs(this.vehicle.speed) * 2.236936;
     const limit = this.vehicle.road?.way.maxspeed;
+    const { gear, rpm } = powertrain(this.vehicle.speed);
     return {
       driving: this.driving,
       speedMph,
@@ -207,6 +255,9 @@ export class CarController {
       longitude: this.lastLon,
       latitude: this.lastLat,
       heading: this.vehicle.heading,
+      gear,
+      rpm,
+      headlights: this.isNight(),
     };
   }
 
@@ -244,7 +295,7 @@ export class CarController {
       this.lastTickMs === undefined ? 0 : Math.min((now - this.lastTickMs) / 1000, 0.05);
     this.lastTickMs = now;
     if (!this.driving || dt <= 0) {
-      if (this.body.show) this.updateVisual();
+      if (this.car.show) this.updateVisual();
       this.hud.setDriveState(this.getState());
       return;
     }
@@ -354,45 +405,124 @@ export class CarController {
     return this.height;
   }
 
+  private isNight(): boolean {
+    return isLocalNight(JulianDate.toDate(this.viewer.clock.currentTime));
+  }
+
+  private makeBeam(name: string): Entity {
+    return this.viewer.entities.add({
+      name,
+      polyline: {
+        positions: [this.tmp, this.tmp2],
+        width: 24,
+        material: BEAM_COLOR,
+        clampToGround: false,
+      },
+      show: false,
+    });
+  }
+
   private updateVisual(): void {
     const ecef = this.origin.toEcef(
       this.vehicle.east,
       this.vehicle.north,
-      this.localUp(VEHICLE.heightM * 0.3),
+      this.localUp(),
       this.tmp,
     );
     this.bodyPosition.setValue(ecef);
-    this.hpr.heading = this.vehicle.heading;
+    this.hpr.heading = this.vehicle.heading + SEDAN_HEADING_OFFSET_RAD;
     this.hpr.pitch = 0;
     this.hpr.roll = 0;
     Transforms.headingPitchRollQuaternion(ecef, this.hpr, undefined, undefined, this.quat);
     this.bodyOrientation.setValue(Quaternion.clone(this.quat));
 
-    const cabin = this.origin.toEcef(
-      this.vehicle.east + Math.sin(this.vehicle.heading) * 0.35,
-      this.vehicle.north + Math.cos(this.vehicle.heading) * 0.35,
-      this.localUp(VEHICLE.heightM * 0.7),
-      this.tmp2,
+    const night = this.isNight();
+    if (this.car.model) {
+      this.car.model.lightColor = new ConstantProperty(
+        night ? Color.fromCssColorString("#fff1c8") : Color.WHITE,
+      );
+      this.car.model.silhouetteSize = new ConstantProperty(night ? 3.2 : 2.5);
+    }
+    this.updateHeadlights(night);
+  }
+
+  private updateHeadlights(night: boolean): void {
+    const on = this.driving && night;
+    this.beamLeft.show = on;
+    this.beamRight.show = on;
+    if (!on) return;
+    const h = this.vehicle.heading;
+    const side = 0.58;
+    const startFwd = 2.25;
+    const endFwd = 22;
+    const startUp = 1.2;
+    this.setBeam(
+      this.beamLeft,
+      -side,
+      h,
+      startFwd,
+      endFwd,
+      startUp,
     );
-    this.cabinPosition.setValue(cabin);
-    this.cabinOrientation.setValue(Quaternion.clone(this.quat));
+    this.setBeam(
+      this.beamRight,
+      side,
+      h,
+      startFwd,
+      endFwd,
+      startUp,
+    );
+  }
+
+  private setBeam(
+    entity: Entity,
+    side: number,
+    heading: number,
+    startFwd: number,
+    endFwd: number,
+    startUp: number,
+  ): void {
+    const sE = Math.sin(heading);
+    const cE = Math.cos(heading);
+    const start = this.origin.toEcef(
+      this.vehicle.east + sE * startFwd - cE * side,
+      this.vehicle.north + cE * startFwd + sE * side,
+      this.localUp(startUp),
+      this.tmp3,
+    );
+    const end = this.origin.toEcef(
+      this.vehicle.east + sE * endFwd - cE * side * 0.6,
+      this.vehicle.north + cE * endFwd + sE * side * 0.6,
+      this.localUp(0.95),
+      this.tmp4,
+    );
+    if (entity.polyline) {
+      entity.polyline.positions = new ConstantProperty([
+        Cartesian3.clone(start),
+        Cartesian3.clone(end),
+      ]) as never;
+    }
   }
 
   private updateCamera(dt: number): void {
-    const easing = this.camInitialized ? Math.min(1, 5 * dt) : 1;
     const heading = this.vehicle.heading;
+    if (!this.camInitialized) {
+      this.chaseHeading = heading;
+    } else {
+      const delta = shortestAngle(this.chaseHeading, heading);
+      this.chaseHeading = normalizeHeading(
+        this.chaseHeading + delta * Math.min(1, CHASE_CAM.headingLagPerSec * dt),
+      );
+    }
+
     if (this.cameraMode === "hood") {
       const dest = this.origin.toEcef(
-        this.vehicle.east + Math.sin(heading) * 0.8,
-        this.vehicle.north + Math.cos(heading) * 0.8,
+        this.vehicle.east + Math.sin(heading) * 0.9,
+        this.vehicle.north + Math.cos(heading) * 0.9,
         this.localUp(1.35),
         this.tmp,
       );
-      if (!this.camInitialized) {
-        Cartesian3.clone(dest, this.chasePos);
-      } else {
-        Cartesian3.lerp(this.chasePos, dest, easing, this.chasePos);
-      }
+      this.smoothTo(dest, dt, true);
       this.viewer.camera.setView({
         destination: this.chasePos,
         orientation: {
@@ -401,28 +531,78 @@ export class CarController {
           roll: 0,
         },
       });
-    } else {
-      const back = 16;
-      const dest = this.origin.toEcef(
-        this.vehicle.east - Math.sin(heading) * back,
-        this.vehicle.north - Math.cos(heading) * back,
-        this.localUp(8.5),
-        this.tmp,
-      );
-      if (!this.camInitialized) {
-        Cartesian3.clone(dest, this.chasePos);
-      } else {
-        Cartesian3.lerp(this.chasePos, dest, easing, this.chasePos);
-      }
-      this.viewer.camera.setView({
-        destination: this.chasePos,
-        orientation: {
-          heading,
-          pitch: CesiumMath.toRadians(-20),
-          roll: 0,
-        },
-      });
+      this.camInitialized = true;
+      return;
     }
+
+    const speed = Math.abs(this.vehicle.speed);
+    const back = CHASE_CAM.backM + Math.min(8, speed * CHASE_CAM.speedBackGain);
+    const up = CHASE_CAM.upM + Math.min(4, speed * CHASE_CAM.speedUpGain);
+    const dest = this.origin.toEcef(
+      this.vehicle.east - Math.sin(this.chaseHeading) * back,
+      this.vehicle.north - Math.cos(this.chaseHeading) * back,
+      this.localUp(up),
+      this.tmp,
+    );
+    const lifted = this.avoidTerrainAndBuildings(dest);
+    this.smoothTo(lifted, dt, false);
+
+    const look = this.origin.toEcef(
+      this.vehicle.east + Math.sin(heading) * CHASE_CAM.lookAheadM,
+      this.vehicle.north + Math.cos(heading) * CHASE_CAM.lookAheadM,
+      this.localUp(VEHICLE.heightM * 0.55),
+      this.tmp2,
+    );
+    const aim = this.headingPitchFromTo(this.chasePos, look);
+    this.viewer.camera.setView({
+      destination: this.chasePos,
+      orientation: {
+        heading: aim.heading,
+        pitch: aim.pitch,
+        roll: 0,
+      },
+    });
     this.camInitialized = true;
+  }
+
+  private smoothTo(dest: Cartesian3, dt: number, snap: boolean): void {
+    const easing = !this.camInitialized || snap ? 1 : Math.min(1, CHASE_CAM.lagPerSec * dt);
+    if (!this.camInitialized) {
+      Cartesian3.clone(dest, this.chasePos);
+    } else {
+      Cartesian3.lerp(this.chasePos, dest, easing, this.chasePos);
+    }
+  }
+
+  private avoidTerrainAndBuildings(dest: Cartesian3): Cartesian3 {
+    const carto = Cartographic.fromCartesian(dest);
+    const globeH = this.viewer.scene.globe.getHeight(carto);
+    let minH =
+      (globeH !== undefined && Number.isFinite(globeH) ? globeH : this.height) +
+      CHASE_CAM.minClearanceM;
+    try {
+      const sampled = this.viewer.scene.sampleHeight(carto);
+      if (sampled !== undefined && Number.isFinite(sampled)) {
+        minH = Math.max(minH, sampled + CHASE_CAM.minClearanceM);
+      }
+    } catch {
+      // sampleHeight may fail while 3D tiles are still streaming.
+    }
+    if (carto.height >= minH) return dest;
+    carto.height = minH;
+    return Cartesian3.fromRadians(carto.longitude, carto.latitude, carto.height, undefined, this.tmp3);
+  }
+
+  private headingPitchFromTo(
+    from: Cartesian3,
+    to: Cartesian3,
+  ): { heading: number; pitch: number } {
+    Transforms.eastNorthUpToFixedFrame(from, undefined, this.enu);
+    Matrix4.inverse(this.enu, this.invEnu);
+    const local = Matrix4.multiplyByPoint(this.invEnu, to, this.tmp4);
+    const heading = Math.atan2(local.x, local.y);
+    const horiz = Math.hypot(local.x, local.y);
+    const pitch = Math.atan2(local.z, horiz);
+    return { heading, pitch };
   }
 }

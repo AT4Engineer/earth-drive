@@ -3,14 +3,27 @@ import type { FlyController } from "../camera/FlyController";
 import { FLY, TIME_ZONE } from "../config";
 import type { DriveState } from "../vehicle/CarController";
 
+const CARDINALS = [
+  "N", "NNE", "NE", "ENE",
+  "E", "ESE", "SE", "SSE",
+  "S", "SSW", "SW", "WSW",
+  "W", "WNW", "NW", "NNW",
+];
+
+export function compassLabel(headingRad: number): string {
+  const deg = ((CesiumMath.toDegrees(headingRad) % 360) + 360) % 360;
+  const idx = Math.round(deg / 22.5) % 16;
+  return `${CARDINALS[idx]} ${deg.toFixed(0).padStart(3, "0")}°`;
+}
+
 /**
- * On-screen flight readouts: lat/lon, altitude (m, WGS84 ellipsoid),
- * speed, cruise speed, and the local Kingsport clock.
+ * On-screen flight and drive readouts. Fly spd/cruise are hidden while driving.
  */
 export class Hud {
   private readonly root: HTMLElement;
   private readonly fly: FlyController;
   private readonly timeZone: string;
+  private getTime: () => Date = () => new Date();
   private rafId = 0;
   private lastClockText = "";
 
@@ -23,6 +36,8 @@ export class Hud {
   private readonly hintEl: HTMLElement;
   private readonly roadEl: HTMLElement;
   private readonly driveSpdEl: HTMLElement;
+  private readonly headingEl: HTMLElement;
+  private readonly gearEl: HTMLElement;
   private readonly limitEl: HTMLElement;
   private readonly signEl: HTMLElement;
   private readonly speedingEl: HTMLElement;
@@ -42,8 +57,10 @@ export class Hud {
         <div><dt>alt</dt><dd data-hud="alt">—</dd></div>
         <div data-hud="spd-row"><dt>spd</dt><dd data-hud="spd">—</dd></div>
         <div data-hud="cruise-row"><dt>cruise</dt><dd data-hud="cruise">—</dd></div>
-        <div class="hud__drive-row" data-hud="drive-spd-row" hidden><dt>spd</dt><dd data-hud="drive-spd">—</dd></div>
-        <div class="hud__drive-row" data-hud="road-row" hidden><dt>road</dt><dd data-hud="road">—</dd></div>
+        <div class="hud__drive-row" data-hud="drive-spd-row"><dt>spd</dt><dd data-hud="drive-spd">—</dd></div>
+        <div class="hud__drive-row" data-hud="road-row"><dt>road</dt><dd data-hud="road">—</dd></div>
+        <div class="hud__drive-row" data-hud="heading-row"><dt>hdg</dt><dd data-hud="heading">—</dd></div>
+        <div class="hud__drive-row" data-hud="gear-row"><dt>gear</dt><dd data-hud="gear">—</dd></div>
         <div><dt>time</dt><dd data-hud="clock">—</dd></div>
       </dl>
       <p class="hud__hint" data-hud="hint">
@@ -66,6 +83,8 @@ export class Hud {
     this.hintEl = this.must("hint");
     this.roadEl = this.must("road");
     this.driveSpdEl = this.must("drive-spd");
+    this.headingEl = this.must("heading");
+    this.gearEl = this.must("gear");
     this.limitEl = this.must("limit");
     this.signEl = this.must("sign");
     this.speedingEl = this.must("speeding");
@@ -75,6 +94,10 @@ export class Hud {
 
     this.tick = this.tick.bind(this);
     this.rafId = requestAnimationFrame(this.tick);
+  }
+
+  setClockSource(getTime: () => Date): void {
+    this.getTime = getTime;
   }
 
   setFreeMapHints(enabled: boolean): void {
@@ -88,14 +111,6 @@ export class Hud {
   setDriving(driving: boolean): void {
     this.driving = driving;
     this.root.classList.toggle("hud--driving", driving);
-    const driveSpdRow = this.root.querySelector("[data-hud=drive-spd-row]");
-    const roadRow = this.root.querySelector("[data-hud=road-row]");
-    const spdRow = this.root.querySelector("[data-hud=spd-row]");
-    const cruiseRow = this.root.querySelector("[data-hud=cruise-row]");
-    if (driveSpdRow instanceof HTMLElement) driveSpdRow.hidden = !driving;
-    if (roadRow instanceof HTMLElement) roadRow.hidden = !driving;
-    if (spdRow instanceof HTMLElement) spdRow.hidden = driving;
-    if (cruiseRow instanceof HTMLElement) cruiseRow.hidden = driving;
     this.signEl.hidden = !driving;
     if (!driving) this.speedingEl.hidden = true;
     this.setFreeMapHints(true);
@@ -105,6 +120,10 @@ export class Hud {
     if (!state.driving) return;
     this.driveSpdEl.textContent = `${state.speedMph.toFixed(0)} mph`;
     this.roadEl.textContent = state.roadName;
+    this.headingEl.textContent = compassLabel(state.heading);
+    const gear = state.gear ?? "N";
+    const rpm = state.rpm ?? 800;
+    this.gearEl.textContent = `${gear}  ${Math.round(rpm / 50) * 50} rpm`;
     if (state.speedLimitMph !== undefined) {
       this.signEl.hidden = false;
       this.limitEl.textContent = String(state.speedLimitMph);
@@ -144,7 +163,7 @@ export class Hud {
       ? `${cruise.toFixed(1)} × ${FLY.boostMultiplier}`
       : `${cruise.toFixed(1)} m/s`;
 
-    const clockText = new Date().toLocaleString("en-US", {
+    const clockText = this.getTime().toLocaleString("en-US", {
       timeZone: this.timeZone,
       hour: "numeric",
       minute: "2-digit",

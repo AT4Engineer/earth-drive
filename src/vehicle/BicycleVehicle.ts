@@ -58,10 +58,17 @@ export class BicycleVehicle {
     const cap = movingForward ? VEHICLE.maxSpeedMps : VEHICLE.maxReverseMps;
     const powerForce = VEHICLE.powerW / Math.max(absV, 3);
     const engineForce = Math.min(powerForce, VEHICLE.massKg * VEHICLE.maxAccelMps2);
+    // Keep full torque until 96% of redline speed so 0–60 stays in the 8–9 s
+    // window and top speed can actually approach ~120 mph.
+    const rollOffStart = 0.96;
+    const rollOff =
+      absV < cap * rollOffStart
+        ? 1
+        : Math.max(0, (cap - absV) / Math.max(cap * (1 - rollOffStart), 1e-3));
     const throttleForce =
       input.throttle *
       engineForce *
-      (movingForward ? Math.max(0, 1 - absV / cap) : 1) *
+      (movingForward ? rollOff : 1) *
       (this.offRoad ? 0.45 : 1);
 
     const brakeDecel = input.handbrake ? VEHICLE.handbrakeMps2 : VEHICLE.maxBrakeMps2;
