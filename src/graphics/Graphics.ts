@@ -107,6 +107,19 @@ export class Graphics {
     viewer.clock.onTick.addEventListener(() => this.tick());
   }
 
+  /** Safe mode after a render error: drop every optional shader/effect. */
+  disableOptional(): void {
+    const scene = this.viewer.scene;
+    scene.postProcessStages.ambientOcclusion.enabled = false;
+    scene.postProcessStages.bloom.enabled = false;
+    if (this.grade) this.grade.enabled = false;
+    for (const t of this.styledTilesets) t.customShader = undefined;
+    this.buildingShaders.length = 0;
+    this.safeMode = true;
+  }
+  safeMode = false;
+  private readonly styledTilesets: Cesium3DTileset[] = [];
+
   cycle(): Quality {
     const i = ORDER.indexOf(this.quality);
     this.quality = ORDER[(i + 1) % ORDER.length]!;
@@ -159,7 +172,7 @@ export class Graphics {
     const scene = this.viewer.scene;
     for (const s of this.buildingShaders) s.setUniform("u_night", night);
     if (this.googleTiles && this.googleTiles.style) this.googleTiles.style = undefined;
-    const wantBloom = night > 0.5 && this.quality !== "low";
+    const wantBloom = night > 0.5 && this.quality !== "low" && !this.safeMode;
     if (wantBloom !== this.nightBloom) {
       this.nightBloom = wantBloom;
       const bloom = scene.postProcessStages.bloom;
@@ -273,5 +286,6 @@ export class Graphics {
     });
     tileset.customShader = shader;
     this.buildingShaders.push(shader);
+    this.styledTilesets.push(tileset);
   }
 }

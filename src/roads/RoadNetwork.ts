@@ -283,6 +283,15 @@ export class RoadNetwork implements RoadQuery {
     return [...this.cache.values()].map((e) => e.graph);
   }
 
+  /** Safe mode: drop every road mesh and stop building new ones. */
+  disableOverlays(): void {
+    this.overlaysEnabled = false;
+    for (const entry of this.cache.values()) {
+      entry.overlay?.destroy();
+      entry.overlay = undefined;
+    }
+  }
+
   /** Google 3D Tiles already show real asphalt and paint; skip our meshes. */
   overlaysEnabled = true;
 

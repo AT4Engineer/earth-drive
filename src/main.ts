@@ -236,6 +236,27 @@ viewer.scene.backgroundColor = Color.BLACK;
 viewer.scene.globe.baseColor = Color.fromCssColorString("#0b1220");
 viewer.scene.globe.depthTestAgainstTerrain = true;
 const graphics = new Graphics(viewer);
+
+// One bad optional shader must never stop the game: on a render error,
+// drop optional effects (road meshes, building shader, post FX) and restart.
+viewer.scene.rethrowRenderErrors = false;
+(viewer.cesiumWidget as unknown as { showRenderLoopErrors: boolean }).showRenderLoopErrors = false;
+let renderErrors = 0;
+viewer.scene.renderError.addEventListener((_scene: unknown, error: unknown) => {
+  renderErrors += 1;
+  console.error("Render error; switching to safe mode:", error);
+  try {
+    graphics.disableOptional();
+    roadNetwork?.disableOverlays();
+  } catch (e) {
+    console.error("Safe mode cleanup failed", e);
+  }
+  if (renderErrors <= 3) {
+    window.setTimeout(() => {
+      viewer.useDefaultRenderLoop = true;
+    }, 50);
+  }
+});
 // Default off until we know which path we're on; free mode turns it back on.
 viewer.scene.globe.show = false;
 
@@ -270,7 +291,7 @@ let googleTileset: Cesium3DTileset | undefined;
 let gps: Gps | undefined;
 
 async function loadGoogleTiles(): Promise<boolean> {
-  if (!apiKey) return false;
+  if (!apiKey || new URLSearchParams(location.search).has("free")) return false;
   GoogleMaps.defaultApiKey = apiKey;
   try {
     const tileset = await createGooglePhotorealistic3DTileset(

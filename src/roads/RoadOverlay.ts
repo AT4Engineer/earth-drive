@@ -194,6 +194,22 @@ const CLASS_RANK: Record<string, number> = {
 
 /** One shared GLSL material: asphalt with lane markings, concrete sides. */
 const ROAD_MATERIAL_SOURCE = `
+// Cheap value noise (no dependency on optional czm_ noise builtins), returns -1..1.
+float edHash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float edNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 w = f * f * (3.0 - 2.0 * f);
+  float a = edHash21(i);
+  float b = edHash21(i + vec2(1.0, 0.0));
+  float c = edHash21(i + vec2(0.0, 1.0));
+  float d = edHash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, w.x), mix(c, d, w.x), w.y) * 2.0 - 1.0;
+}
 float edLine(float u, float c, float hw, float aa) {
   return 1.0 - smoothstep(hw - aa, hw + aa, abs(u - c));
 }
@@ -203,8 +219,8 @@ czm_material czm_getMaterial(czm_materialInput materialInput) {
   float code = floor(st.x / 1000.0);
   float u = st.x - code * 1000.0;
   float v = st.y;
-  float n1 = czm_snoise(vec2(u, v) * 1.7) * 0.5 + 0.5;
-  float n2 = czm_snoise(vec2(u * 0.11, v * 0.04)) * 0.5 + 0.5;
+  float n1 = edNoise(vec2(u, v) * 1.7) * 0.5 + 0.5;
+  float n2 = edNoise(vec2(u * 0.11, v * 0.04)) * 0.5 + 0.5;
   if (code >= 98.0) {
     // Concrete curb, barrier and deck sides.
     vec3 c = vec3(0.52, 0.51, 0.49) * (0.85 + 0.25 * n1) * (0.9 + 0.15 * n2);
