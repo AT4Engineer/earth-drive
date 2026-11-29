@@ -287,6 +287,8 @@ async function loadGoogleTiles(): Promise<boolean> {
         maximumCacheOverflowBytes: 256 * 1024 * 1024,
       },
     );
+    // Dynamic SSE drops street-level detail to a few root tiles at chase-cam height.
+    tileset.dynamicScreenSpaceError = false;
     graphics.styleGoogleTiles(tileset);
     if (ionToken) {
       // Bare-earth reference for the car's tile-height probe (globe stays hidden).

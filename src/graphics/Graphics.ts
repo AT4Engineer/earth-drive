@@ -110,7 +110,7 @@ export class Graphics {
     scene.msaaSamples = q === "high" ? 4 : q === "medium" ? 2 : 1;
     scene.shadowMap.size = q === "high" ? 4096 : q === "medium" ? 2048 : 1024;
     scene.shadowMap.softShadows = q !== "low";
-    this.viewer.shadows = true;
+    this.viewer.shadows = !new URLSearchParams(location.search).has("noshadows");
     this.viewer.resolutionScale = q === "low" ? 0.75 : 1;
     const ao = scene.postProcessStages.ambientOcclusion;
     ao.enabled = q === "high";
