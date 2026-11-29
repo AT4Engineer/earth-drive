@@ -24,6 +24,10 @@ export class BicycleVehicle {
   speed = 0;
   steer = 0;
   offRoad = false;
+  /** No road data here (e.g. no road tiles): drive freely, no off-road penalty. */
+  noRoads = false;
+  /** Road grade along the heading (rise/run, + = uphill), set by the controller. */
+  grade = 0;
   road?: RoadHit;
 
   reset(east: number, north: number, heading: number, speed = 0): void {
@@ -102,13 +106,19 @@ export class BicycleVehicle {
       accel -= 4;
     }
 
+    // Gravity along the slope: climbing slows, descending speeds up.
+    const sinGrade = this.grade / Math.sqrt(1 + this.grade * this.grade);
+    accel -= G * sinGrade;
     this.speed += accel * dtClamped;
-    if (input.throttle >= 0) {
+    if (input.throttle >= 0 && Math.abs(this.grade) < 0.02) {
       this.speed = clamp(this.speed, 0, VEHICLE.maxSpeedMps);
+    } else if (input.throttle >= 0) {
+      // On a slope the car may roll back (unless braking).
+      this.speed = clamp(this.speed, input.brake > 0 ? 0 : -VEHICLE.maxReverseMps, VEHICLE.maxSpeedMps);
     } else {
       this.speed = clamp(this.speed, -VEHICLE.maxReverseMps, VEHICLE.maxSpeedMps);
     }
-    if (Math.abs(this.speed) < 0.03 && input.throttle === 0 && input.brake === 0) {
+    if (Math.abs(this.speed) < 0.03 && input.throttle === 0 && input.brake === 0 && Math.abs(this.grade) < 0.04) {
       this.speed = 0;
     }
 
@@ -130,7 +140,7 @@ export class BicycleVehicle {
   applyRoadSnap(dt: number): void {
     const hit = this.road;
     if (!hit) {
-      this.offRoad = true;
+      this.offRoad = !this.noRoads;
       return;
     }
     this.offRoad = hit.distanceM > VEHICLE.offRoadRadiusM;

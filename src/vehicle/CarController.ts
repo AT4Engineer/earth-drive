@@ -176,17 +176,35 @@ export class CarController {
     heading?: number;
     speedMps?: number;
     searchRadiusM?: number;
+    allowNoRoad?: boolean;
   }): Promise<boolean> {
     const fromCam = Cartographic.fromCartesian(this.viewer.camera.positionWC);
     const lon = options?.longitude ?? CesiumMath.toDegrees(fromCam.longitude);
     const lat = options?.latitude ?? CesiumMath.toDegrees(fromCam.latitude);
     const headingHint = options?.heading ?? this.viewer.camera.heading;
     if (this.network) await this.network.setCenter(lon, lat, true);
-    const hit = this.graph.nearest(lon, lat, options?.searchRadiusM ?? 400, headingHint);
+    let hit = this.graph.nearest(lon, lat, options?.searchRadiusM ?? 400, headingHint);
+    this.vehicle.noRoads = false;
     if (!hit) {
-      console.warn("No road nearby to spawn the car.");
-      return false;
+      if (!this.tileSurface || !options?.allowNoRoad) {
+        console.warn("No road nearby to spawn the car.");
+        return false;
+      }
+      // No road data here (e.g. road tiles not built): drop the car on the
+      // 3D-tile surface at the requested point and drive freely.
+      console.info("No road data near spawn point; placing car on the tile surface.");
+      this.vehicle.noRoads = true;
+      hit = {
+        longitude: lon,
+        latitude: lat,
+        heading: headingHint,
+        distanceM: 0,
+      } as unknown as RoadHit;
     }
+    this.slopeF = 0;
+    this.slopeR = 0;
+    this.vz = 0;
+    this.vehicle.grade = 0;
 
     this.tileHeightInit = false;
     this.height = await this.sampleTerrainHeight(hit.longitude, hit.latitude);
@@ -195,7 +213,8 @@ export class CarController {
     this.vehicle.reset(0, 0, hit.heading, options?.speedMps ?? 0);
     this.lastLon = hit.longitude;
     this.lastLat = hit.latitude;
-    this.attachRoad(hit);
+    if (this.vehicle.noRoads) this.vehicle.road = undefined;
+    else this.attachRoad(hit);
     this.driving = true;
     this.camInitialized = false;
     this.fly.setEnabled(false);
@@ -434,7 +453,10 @@ export class CarController {
     const init = this.tileHeightInit;
     let top = Number.NEGATIVE_INFINITY;
     let n = 0;
-    for (const [fwd, side] of CarController.PROBES) {
+    const hits = this.probeHits;
+    for (let i = 0; i < CarController.PROBES.length; i += 1) {
+      const [fwd, side] = CarController.PROBES[i]!;
+      hits[i] = Number.NaN;
       const e = sinH * fwd + cosH * side;
       const nn = cosH * fwd - sinH * side;
       this.probeCarto.longitude = CesiumMath.toRadians(lon + e * mLon);
@@ -449,24 +471,92 @@ export class CarController {
       if (v === undefined || !Number.isFinite(v)) continue;
       // Coarse LODs can be hundreds of meters off: stay near bare earth.
       if (ref !== undefined ? v < ref - 25 || v > ref + 60 : v < -450) continue;
-      // Once settled, ignore canopy/vehicles baked into the mesh (sudden +1.2 m).
-      if (init && Math.abs(v - prev) < 8 && v > prev + 1.2) continue;
-      this.probeHits[n++] = v;
+      // Once settled, ignore canopy/vehicles baked into the mesh (sudden jump
+      // above the car beyond what a 60% slope over the probe offset allows).
+      if (init && Math.abs(v - prev) < 8 && v > prev + 1.2 + 0.6 * Math.abs(fwd)) continue;
+      hits[i] = v;
+      n += 1;
       if (v > top) top = v;
     }
     const floor = ref !== undefined ? ref - 4 : Number.NEGATIVE_INFINITY;
     if (n === 0) {
+      this.vz = 0;
       if (!init) return ref;
       return Math.max(prev, floor);
     }
-    if (!init || Math.abs(top - prev) > 8) {
+    this.fitGroundPlane();
+    // Ground under the chassis center: the fitted plane (mean of the wheels)
+    // or the center probe, whichever is higher -> never inside the surface.
+    let ground = top;
+    const fl = hits[1]!, fr = hits[2]!, rl = hits[3]!, rr = hits[4]!;
+    if (Number.isFinite(fl) && Number.isFinite(fr) && Number.isFinite(rl) && Number.isFinite(rr)) {
+      ground = (fl + fr + rl + rr) / 4;
+      if (Number.isFinite(hits[0]!)) ground = Math.max(ground, hits[0]!);
+    }
+    ground = Math.max(ground, floor);
+    if (!init || Math.abs(ground - prev) > 8) {
       this.tileHeightInit = true;
       this.camInitialized = false;
-      return Math.max(top, floor);
+      this.vz = 0;
+      return ground;
     }
-    if (top >= prev) return top; // snap up: never below the surface
-    const maxDrop = 9 * Math.max(this.frameDt, 1 / 240);
-    return Math.max(top, prev - maxDrop, floor);
+    // Follow the ground up and down every frame: tyres stay planted on
+    // normal slopes; over a crest the car falls with gravity; never below.
+    if (ground >= prev || prev - ground < 0.35) {
+      this.vz = 0;
+      return ground;
+    }
+    this.vz -= 9.81 * this.frameDt;
+    return Math.max(ground, prev + this.vz * this.frameDt);
+  }
+
+  private vz = 0;
+  /** Smoothed ground slopes (rise/run) along the heading and to the right. */
+  private slopeF = 0;
+  private slopeR = 0;
+  private readonly tiltAxis = new Cartesian3();
+  private readonly tiltN = new Cartesian3();
+  private readonly tiltUp = new Cartesian3();
+  private readonly tiltQ = new Quaternion();
+  private readonly enuM = new Matrix4();
+
+  /** Fit the ground plane through the 4 wheel probes (smoothed ~100 ms). */
+  private fitGroundPlane(): void {
+    const h = this.probeHits;
+    const fl = h[1]!, fr = h[2]!, rl = h[3]!, rr = h[4]!;
+    if (!(Number.isFinite(fl) && Number.isFinite(fr) && Number.isFinite(rl) && Number.isFinite(rr))) return;
+    // Probe offsets: fwd +/-1.35 m (2.7 m apart), side +/-0.8 m (+ = right).
+    const sF = CesiumMath.clamp((fl + fr - rl - rr) / 2 / 2.7, -0.6, 0.6);
+    // Roads rarely bank more than ~8%; a larger cross-slope means a probe is
+    // on the shoulder/embankment (OSM centerline vs. photogrammetry offset).
+    const sR = CesiumMath.clamp((fr + rr - fl - rl) / 2 / 1.6, -0.15, 0.15);
+    const k = 1 - Math.exp(-this.frameDt / 0.1);
+    this.slopeF += (sF - this.slopeF) * k;
+    this.slopeR += (sR - this.slopeR) * k;
+    this.vehicle.grade = this.slopeF;
+  }
+
+  /** Rotate the level body quaternion so the car's up = the ground normal. */
+  private applyTilt(ecef: Cartesian3, q: Quaternion): void {
+    if (Math.abs(this.slopeF) < 1e-4 && Math.abs(this.slopeR) < 1e-4) return;
+    const hd = this.vehicle.heading;
+    const sinH = Math.sin(hd), cosH = Math.cos(hd);
+    // ENU normal of z = sF*fwd + sR*right: (-sF*f - sR*r + up).
+    const nx = -this.slopeF * sinH - this.slopeR * cosH;
+    const ny = -this.slopeF * cosH + this.slopeR * sinH;
+    Transforms.eastNorthUpToFixedFrame(ecef, undefined, this.enuM);
+    this.tiltN.x = nx; this.tiltN.y = ny; this.tiltN.z = 1;
+    Cartesian3.normalize(this.tiltN, this.tiltN);
+    Matrix4.multiplyByPointAsVector(this.enuM, this.tiltN, this.tiltN);
+    this.tiltUp.x = 0; this.tiltUp.y = 0; this.tiltUp.z = 1;
+    Matrix4.multiplyByPointAsVector(this.enuM, this.tiltUp, this.tiltUp);
+    Cartesian3.cross(this.tiltUp, this.tiltN, this.tiltAxis);
+    const sinA = Cartesian3.magnitude(this.tiltAxis);
+    if (sinA < 1e-6) return;
+    Cartesian3.divideByScalar(this.tiltAxis, sinA, this.tiltAxis);
+    const angle = Math.atan2(sinA, Cartesian3.dot(this.tiltUp, this.tiltN));
+    Quaternion.fromAxisAngle(this.tiltAxis, angle, this.tiltQ);
+    Quaternion.multiply(this.tiltQ, q, q);
   }
   private tileHeightInit = false;
   private terrainRef: number | undefined;
@@ -517,7 +607,7 @@ export class CarController {
         const carto = Cartographic.fromDegrees(lon, lat);
         const res = await Promise.race([
           this.viewer.scene.sampleHeightMostDetailed([carto], [this.car] as never, 0.2),
-          new Promise<undefined>((r) => setTimeout(() => r(undefined), 30000)),
+          new Promise<undefined>((r) => setTimeout(() => r(undefined), 6000)),
         ]);
         const v = res?.[0]?.height;
         const ref = this.terrainRef;
@@ -574,6 +664,7 @@ export class CarController {
     this.hpr.pitch = 0;
     this.hpr.roll = 0;
     Transforms.headingPitchRollQuaternion(ecef, this.hpr, undefined, undefined, this.quat);
+    if (this.tileSurface) this.applyTilt(ecef, this.quat);
     this.bodyOrientation.setValue(Quaternion.clone(this.quat));
 
     const night = this.isNight();
@@ -698,7 +789,8 @@ export class CarController {
     const back = CHASE_CAM.backM + Math.min(2.5, speed * CHASE_CAM.speedBackGain);
     const up = CHASE_CAM.upM + Math.min(1.2, speed * CHASE_CAM.speedUpGain);
     const baseUp = this.camBaseH - this.originHeight;
-    let camUp = baseUp + up;
+    // Follow ~50% of the car's pitch (heading stays rigidly locked).
+    let camUp = baseUp + up - 0.5 * back * this.slopeF;
     if (!this.tileSurface) {
       // Free mode only: cheap globe clearance (no pick, no ray pull-in).
       const c = this.origin.toEcef(
@@ -722,7 +814,7 @@ export class CarController {
     const look = this.origin.toEcef(
       this.vehicle.east + Math.sin(heading) * CHASE_CAM.lookAheadM,
       this.vehicle.north + Math.cos(heading) * CHASE_CAM.lookAheadM,
-      baseUp + VEHICLE.heightM * 0.55,
+      baseUp + VEHICLE.heightM * 0.55 + 0.5 * CHASE_CAM.lookAheadM * this.slopeF,
       this.tmp2,
     );
     const aim = this.headingPitchFromTo(this.chasePos, look);

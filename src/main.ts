@@ -470,7 +470,8 @@ async function setDowntownLowView(viewer: Viewer): Promise<void> {
 async function setupDriving(): Promise<void> {
   try {
     const network = new RoadNetwork(viewer);
-    const ok = await network.initialize();
+    // ?noroads simulates a clone without the generated road tiles.
+    const ok = !new URLSearchParams(location.search).has("noroads") && (await network.initialize());
     if (ok) {
       roadNetwork = network;
       if (mapMode === "google") network.overlaysEnabled = false;
@@ -480,17 +481,26 @@ async function setupDriving(): Promise<void> {
       if (mapMode === "google") car.tileSurface = true;
       gps = new Gps(viewer, network, car, () => mapMode === "google");
       new DriveHud(car, network, gps, () => JulianDate.toDate(viewer.clock.currentTime));
-      teleportMenu = new TeleportMenu((c) => void teleportToCity(c));
-      const labels = new CityLabels(viewer);
-      const drivingNow = () => Boolean(car?.driving);
-      new Compass(viewer, drivingNow);
-      viewer.scene.preRender.addEventListener(() => labels.setVisible(!drivingNow()));
     } else {
+      // No road tiles (e.g. a fresh clone that never ran build-us.sh): use the
+      // bundled Kingsport graph. In Google mode the car must still ride the
+      // 3D tiles, and no road meshes are drawn over the photogrammetry.
       const graph = await RoadGraph.load("/data/kingsport-roads.json");
-      const overlay = await addRoadOverlay(viewer, graph);
-      console.info(`Tile manifest missing; loaded local graph (${graph.ways.length} ways, ${overlay.count} overlays).`);
+      if (mapMode !== "google") {
+        const overlay = await addRoadOverlay(viewer, graph);
+        console.info(`Tile manifest missing; loaded local graph (${graph.ways.length} ways, ${overlay.count} overlays).`);
+      } else {
+        console.info(`Tile manifest missing; local Kingsport graph only (${graph.ways.length} ways).`);
+      }
       car = new CarController(viewer, fly, hud, graph);
+      if (mapMode === "google") car.tileSurface = true;
     }
+    // Teleport menu, compass and city labels work with or without road tiles.
+    teleportMenu = new TeleportMenu((c) => void teleportToCity(c));
+    const labels = new CityLabels(viewer);
+    const drivingNow = () => Boolean(car?.driving);
+    new Compass(viewer, drivingNow);
+    viewer.scene.preRender.addEventListener(() => labels.setVisible(!drivingNow()));
     if (isGoogleRoadsEnabled()) {
       console.info("Google Roads/Routes key is present but that path is stubbed; using the OSM road tiles.");
     }
@@ -536,6 +546,14 @@ async function boot(): Promise<void> {
 
 let teleportMenu: TeleportMenu | undefined;
 
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((r) => window.setTimeout(r, ms));
+}
+
+function orTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([p.catch(() => fallback), sleepMs(ms).then(() => fallback)]);
+}
+
 /** Wait (bounded) for the Google tileset to finish loading what's in view. */
 async function waitForTiles(maxMs: number): Promise<void> {
   const ts = googleTileset;
@@ -571,18 +589,23 @@ async function teleportToCity(c: City): Promise<boolean> {
         cancel: () => resolve(),
       });
     });
-    const roads = roadNetwork ? roadNetwork.setCenter(c.lon, c.lat, true) : Promise.resolve();
-    await Promise.all([arrived, roads]);
+    const roads = roadNetwork
+      ? Promise.race([roadNetwork.setCenter(c.lon, c.lat, true).catch(() => undefined), sleepMs(10000)])
+      : Promise.resolve();
+    await Promise.race([Promise.all([arrived, roads]), sleepMs(15000)]);
     menu?.setLoading(`Loading ${c.name}, ${c.state}…`);
-    await waitForTiles(20000);
-    let ok = await car.enterCar({ longitude: c.lon, latitude: c.lat, speedMps: 0, searchRadiusM: 800 });
+    // Bounded waits: on a real GPU tilesLoaded may never settle while
+    // streaming continues, so never block the overlay for more than ~8 s.
+    await waitForTiles(8000);
+    const spawn = { longitude: c.lon, latitude: c.lat, speedMps: 0, searchRadiusM: 800, allowNoRoad: true };
+    let ok = await orTimeout(car.enterCar(spawn), 12000, false);
     if (ok) {
       menu?.setLoading(`Loading ${c.name} streets…`);
-      await waitForTiles(25000);
+      await waitForTiles(8000);
       // Re-seat on the now-detailed surface.
-      ok = await car.enterCar({ longitude: c.lon, latitude: c.lat, speedMps: 0, searchRadiusM: 800 });
+      ok = (await orTimeout(car.enterCar(spawn), 12000, false)) || ok;
     } else {
-      console.warn(`No road tiles near ${c.name}; staying in fly mode.`);
+      console.warn(`Could not place the car in ${c.name}; staying in fly mode.`);
     }
     return ok;
   } finally {
