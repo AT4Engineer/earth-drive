@@ -327,10 +327,10 @@ export class Gps {
       // Classified onto the photorealistic tiles (draped on the actual road).
       this.ribbon = new GroundPolylinePrimitive({
         geometryInstances: new GeometryInstance({
-          geometry: new GroundPolylineGeometry({ positions, width: 4.2, arcType: ArcType.GEODESIC }),
+          geometry: new GroundPolylineGeometry({ positions, width: 3.4, arcType: ArcType.GEODESIC }),
         }),
         appearance: new PolylineMaterialAppearance({
-          material: Material.fromType("Color", { color: RIBBON.withAlpha(0.95) }),
+          material: Material.fromType("PolylineGlow", { color: RIBBON.withAlpha(1.0), glowPower: 0.32, taperPower: 1.0 }),
         }),
         classificationType: ClassificationType.CESIUM_3D_TILE,
         asynchronous: true,

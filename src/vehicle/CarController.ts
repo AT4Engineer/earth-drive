@@ -65,7 +65,7 @@ const DRIVE_CODES = new Set([
 const MAX_SIGHT_LIFT_M = 18;
 /** Globe may lift the car above the ribbon by at most this much. */
 const ROAD_BUMP_TOLERANCE_M = 2;
-const SEDAN_URI = "/models/car.glb";
+const SEDAN_URI = "/models/car-concept.glb";
 const WHEEL_RADIUS_M = 0.34;
 const BEAM_COLOR = Color.fromCssColorString("#fff1c4").withAlpha(0.32);
 
@@ -155,11 +155,10 @@ export class CarController {
         uri: SEDAN_URI,
         minimumPixelSize: 48,
         maximumScale: 2,
-        scale: 1.03,
+        scale: 1.02,
         runAnimations: false,
         incrementallyLoadTextures: false,
         shadows: ShadowMode.ENABLED,
-        nodeTransformations: this.wheelTransforms,
       },
       show: false,
     });
@@ -552,7 +551,6 @@ export class CarController {
     this.bodyOrientation.setValue(Quaternion.clone(this.quat));
 
     const night = this.isNight();
-    this.updateWheels();
     this.updateHeadlights(night);
   }
 
@@ -564,12 +562,12 @@ export class CarController {
     wheel_rl: new TranslationRotationScale(),
     wheel_rr: new TranslationRotationScale(),
   };
-  private get wheelTransforms(): Record<string, TranslationRotationScale> {
+  get wheelTransforms(): Record<string, TranslationRotationScale> {
     return this.wheelTrs;
   }
 
   /** Spin wheels with speed and steer the fronts (node-local frames of car.glb). */
-  private updateWheels(): void {
+  updateWheels(): void {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastWheelMs) / 1000);
     this.lastWheelMs = now;

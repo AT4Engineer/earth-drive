@@ -36,7 +36,7 @@ export const CAR_SCALE_AGL_M = 300;
 export const NIGHT_HOURS = { from: 17, until: 7 } as const;
 
 /** glTF +Z forward is entity +X after Cesium's Y-up conversion; yaw so length follows heading. */
-export const SEDAN_HEADING_OFFSET_RAD = Math.PI / 2;
+export const SEDAN_HEADING_OFFSET_RAD = -Math.PI / 2;
 
 export const CHASE_CAM = {
   backM: 9.5,
