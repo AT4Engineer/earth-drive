@@ -1,4 +1,6 @@
 import {
+  Cartesian2,
+  PerspectiveFrustum,
   Cartesian3,
   Cartographic,
   Math as CesiumMath,
@@ -15,6 +17,13 @@ const MOVE_CODES = new Set([
   "KeyE",
   "ShiftLeft",
   "ShiftRight",
+  "AltLeft",
+  "AltRight",
+  "Equal",
+  "Minus",
+  "NumpadAdd",
+  "NumpadSubtract",
+  "KeyZ",
 ]);
 
 /**
@@ -73,6 +82,8 @@ export class FlyController {
       this.keys.clear();
       this.stopLooking();
       this.velocityMps = 0;
+      this.zoomPending = 0;
+      this.restoreFov();
     }
   }
 
@@ -99,6 +110,25 @@ export class FlyController {
 
   getSpeedMps(): number {
     return this.velocityMps;
+  }
+
+  private groundCache = Number.NaN;
+  private groundFrame = 0;
+  /** Camera height above the globe or (Google mode) the 3D tiles, sampled ~4x/s. */
+  private heightAboveGround(): number {
+    const c = this.viewer.camera.positionCartographic;
+    const g = this.viewer.scene.globe.show ? this.viewer.scene.globe.getHeight(c) : undefined;
+    if (g !== undefined && Number.isFinite(g)) return Math.max(0, c.height - g);
+    this.groundFrame += 1;
+    if (this.groundFrame % 15 === 0 || !Number.isFinite(this.groundCache)) {
+      try {
+        const h = this.viewer.scene.sampleHeight(c);
+        if (h !== undefined && Number.isFinite(h)) this.groundCache = h;
+      } catch {
+        // pick unavailable
+      }
+    }
+    return Math.max(0, c.height - (Number.isFinite(this.groundCache) ? this.groundCache : 0));
   }
 
   isBoosting(): boolean {
@@ -180,12 +210,121 @@ export class FlyController {
       event.deltaMode === WheelEvent.DOM_DELTA_LINE
         ? event.deltaY
         : event.deltaY / 100;
-    const factor = Math.pow(FLY.speedScrollFactor, -Math.sign(notches) * Math.min(Math.abs(notches), 8));
-    this.cruiseSpeedMps = CesiumMath.clamp(
-      this.cruiseSpeedMps * factor,
-      FLY.minSpeedMps,
-      FLY.maxSpeedMps,
+    if (event.altKey) {
+      // Option/Alt + wheel: cruise speed factor.
+      const factor = Math.pow(FLY.speedScrollFactor, -Math.sign(notches) * Math.min(Math.abs(notches), 8));
+      this.cruiseSpeedMps = CesiumMath.clamp(this.cruiseSpeedMps * factor, FLY.minSpeedMps, FLY.maxSpeedMps);
+      return;
+    }
+    // Wheel / trackpad pinch (ctrlKey wheel on macOS): zoom toward the point
+    // under the cursor. Exponential in distance, so it scales with height.
+    const rect = this.canvas.getBoundingClientRect();
+    this.setZoomTarget(event.clientX - rect.left, event.clientY - rect.top);
+    const gain = event.ctrlKey ? 0.6 : 0.2; // pinch deltas are small
+    this.zoomPending += CesiumMath.clamp(-notches * gain, -1.2, 1.2);
+  }
+
+  // ---- Zoom -------------------------------------------------------------
+  private zoomPending = 0; // ln(distance) to remove; >0 = zoom in
+  private readonly zoomTarget = new Cartesian3();
+  private readonly zoomScratch = new Cartesian3();
+  private readonly zoomPx = new Cartesian2();
+  private defaultFov: number | undefined;
+
+  /** Pick the tiles/globe under the pixel; fall back to the screen center, then a point ahead. */
+  private setZoomTarget(x: number, y: number): void {
+    const scene = this.viewer.scene;
+    const camera = this.viewer.camera;
+    const tryPick = (px: number, py: number): boolean => {
+      this.zoomPx.x = px;
+      this.zoomPx.y = py;
+      try {
+        if (scene.pickPositionSupported) {
+          const p = scene.pickPosition(this.zoomPx, this.zoomScratch);
+          if (p && Number.isFinite(p.x) && Cartesian3.distance(p, camera.positionWC) > 0.5) {
+            Cartesian3.clone(p, this.zoomTarget);
+            return true;
+          }
+        }
+        if (scene.globe.show) {
+          const ray = camera.getPickRay(this.zoomPx);
+          const g = ray && scene.globe.pick(ray, scene, this.zoomScratch);
+          if (g) {
+            Cartesian3.clone(g, this.zoomTarget);
+            return true;
+          }
+        }
+      } catch {
+        // pick unavailable this frame
+      }
+      return false;
+    };
+    if (tryPick(x, y)) return;
+    if (tryPick(this.canvas.clientWidth / 2, this.canvas.clientHeight / 2)) return;
+    const d = Math.max(50, this.heightAboveGround() * 2);
+    Cartesian3.add(
+      camera.positionWC,
+      Cartesian3.multiplyByScalar(camera.directionWC, d, this.zoomScratch),
+      this.zoomTarget,
     );
+  }
+
+  private applyZoom(dt: number): void {
+    const plus = this.keys.has("Equal") || this.keys.has("NumpadAdd");
+    const minus = this.keys.has("Minus") || this.keys.has("NumpadSubtract");
+    if (plus !== minus) {
+      if (Math.abs(this.zoomPending) < 1e-3) {
+        this.setZoomTarget(this.canvas.clientWidth / 2, this.canvas.clientHeight / 2);
+      }
+      this.zoomPending += (plus ? 1 : -1) * 1.4 * dt;
+    }
+    if (Math.abs(this.zoomPending) < 1e-4) {
+      this.zoomPending = 0;
+      return;
+    }
+    const step = this.zoomPending * (1 - Math.exp(-14 * dt));
+    this.zoomPending -= step;
+    const camera = this.viewer.camera;
+    const offset = Cartesian3.subtract(camera.positionWC, this.zoomTarget, this.zoomScratch);
+    const dist = Cartesian3.magnitude(offset);
+    if (dist < 1e-3) {
+      this.zoomPending = 0;
+      return;
+    }
+    // Never closer than 3 m to the target, never farther than ~20,000 km.
+    const newDist = CesiumMath.clamp(dist * Math.exp(-step), 3, 2.0e7);
+    if (newDist === 3 && step > 0) this.zoomPending = 0;
+    Cartesian3.multiplyByScalar(offset, newDist / dist, offset);
+    const dest = Cartesian3.add(this.zoomTarget, offset, offset);
+    const heading = camera.heading;
+    const pitch = camera.pitch;
+    camera.setView({ destination: dest, orientation: { heading, pitch, roll: 0 } });
+    // Don't zoom through the ground: keep >= 2 m above the surface.
+    this.groundFrame = 14; // force a fresh ground sample
+    const agl = this.heightAboveGround();
+    if (agl < 2) {
+      const c = camera.positionCartographic;
+      camera.setView({
+        destination: Cartesian3.fromRadians(c.longitude, c.latitude, c.height + (2 - agl), undefined, this.zoomScratch),
+        orientation: { heading, pitch, roll: 0 },
+      });
+      if (step > 0) this.zoomPending = 0;
+    }
+  }
+
+  /** Hold Z: binocular zoom (narrow FOV), eased back on release. */
+  private applyFov(dt: number): void {
+    const f = this.viewer.camera.frustum;
+    if (!(f instanceof PerspectiveFrustum) || f.fov === undefined) return;
+    if (this.defaultFov === undefined) this.defaultFov = f.fov;
+    const target = this.keys.has("KeyZ") ? this.defaultFov * 0.22 : this.defaultFov;
+    if (Math.abs(f.fov - target) < 1e-4) return;
+    f.fov += (target - f.fov) * (1 - Math.exp(-12 * dt));
+  }
+
+  private restoreFov(): void {
+    const f = this.viewer.camera.frustum;
+    if (f instanceof PerspectiveFrustum && this.defaultFov !== undefined) f.fov = this.defaultFov;
   }
 
   private onTick(): void {
@@ -205,9 +344,19 @@ export class FlyController {
       return;
     }
 
+    this.applyZoom(dt);
+    this.applyFov(dt);
     const camera = this.viewer.camera;
     const boosting = this.isBoosting();
-    const speed = this.cruiseSpeedMps * (boosting ? FLY.boostMultiplier : 1);
+    // Speed scales with height above ground: max(20, 0.5 * AGL) m/s, times
+    // the scroll cruise factor. Shift = 10x, Shift+Alt/Option = 50x (crossing
+    // states). Capped near the ground so it stays controllable.
+    const agl = this.heightAboveGround();
+    const base = Math.max(20, 0.5 * agl) * (this.cruiseSpeedMps / FLY.defaultSpeedMps);
+    const hyper = boosting && (this.keys.has("AltLeft") || this.keys.has("AltRight"));
+    const mult = hyper ? 50 : boosting ? 10 : 1;
+    const cap = Math.max(60, agl * 3);
+    const speed = Math.min(base * mult, cap);
     const step = speed * dt;
 
     let moving = false;

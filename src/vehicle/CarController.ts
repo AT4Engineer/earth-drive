@@ -25,8 +25,6 @@ import type { RoadHit, RoadQuery } from "../roads/RoadGraph";
 import type { RoadNetwork } from "../roads/RoadNetwork";
 import {
   BicycleVehicle,
-  normalizeHeading,
-  shortestAngle,
   type VehicleInput,
 } from "./BicycleVehicle";
 import { FloatingOrigin } from "./FloatingOrigin";
@@ -61,8 +59,6 @@ const DRIVE_CODES = new Set([
   "Space",
 ]);
 
-/** Upper bound on how far the sight-line check may raise the chase cam. */
-const MAX_SIGHT_LIFT_M = 18;
 /** Globe may lift the car above the ribbon by at most this much. */
 const ROAD_BUMP_TOLERANCE_M = 2;
 const SEDAN_URI = "/models/car-concept.glb";
@@ -122,7 +118,6 @@ export class CarController {
   private originHeight: number = START.groundEllipsoidHeightM;
   private lastTickMs: number | undefined;
   private camInitialized = false;
-  private chaseHeading = 0;
   private readonly chasePos = new Cartesian3();
   private readonly tmp = new Cartesian3();
   private readonly tmp2 = new Cartesian3();
@@ -193,6 +188,7 @@ export class CarController {
       return false;
     }
 
+    this.tileHeightInit = false;
     this.height = await this.sampleTerrainHeight(hit.longitude, hit.latitude);
     this.origin.rebase(hit.longitude, hit.latitude, this.height);
     this.originHeight = this.height;
@@ -202,7 +198,6 @@ export class CarController {
     this.attachRoad(hit);
     this.driving = true;
     this.camInitialized = false;
-    this.chaseHeading = hit.heading;
     this.fly.setEnabled(false);
     this.car.show = true;
     this.updateVisual();
@@ -270,7 +265,7 @@ export class CarController {
 
   private onKeyDown(event: KeyboardEvent): void {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
-    if (event.code === "KeyF" && !event.repeat) {
+    if (event.code === "KeyF" && !event.repeat && !event.shiftKey) {
       event.preventDefault();
       if (this.driving) this.exitCar();
       else void this.enterCar();
@@ -307,6 +302,7 @@ export class CarController {
       return;
     }
 
+    this.frameDt = dt;
     this.vehicle.step(dt, this.readInput());
     this.maybeRebase();
     this.followTerrainAndRoad();
@@ -404,43 +400,73 @@ export class CarController {
   /** Extra things the tile-height probe must ignore (GPS ribbon, etc.). */
   readonly sampleExclude: object[] = [];
 
+  private static readonly PROBES: readonly (readonly [number, number])[] = [
+    [0, 0], [1.35, 0.8], [1.35, -0.8], [-1.35, 0.8], [-1.35, -0.8],
+  ];
+  private readonly probeCarto = new Cartographic();
+  private readonly probeHits = new Float64Array(5);
+  private readonly excludeList: object[] = [];
+  private excludeKey = -1;
+  private frameDt = 1 / 60;
+
+  /**
+   * Rigid ground on the photogrammetry: probe under all four wheels and the
+   * center, take the HIGHEST plausible hit, and snap up to it immediately (the
+   * car can never sit below the surface). Descending is rate-limited, and a
+   * miss (tiles not loaded) holds the last good height, never below the Ion
+   * terrain reference. The car, beams and GPS ribbon are excluded from picks.
+   */
   private sampleTileHeight(lon: number, lat: number): number | undefined {
     const scene = this.viewer.scene;
     const h = this.vehicle.heading;
+    const sinH = Math.sin(h);
+    const cosH = Math.cos(h);
     const mLat = 1 / 110540;
     const mLon = 1 / (111320 * Math.cos((lat * Math.PI) / 180));
-    const offsets: [number, number][] = [[0, 0], [1.4, 0], [-1.4, 0], [0, 0.7], [0, -0.7]];
-    const exclude = [this.car, this.beamLeft, this.beamRight, ...this.sampleExclude];
-    const hits: number[] = [];
-    for (const [fwd, side] of offsets) {
-      const e = Math.sin(h) * fwd + Math.cos(h) * side;
-      const n = Math.cos(h) * fwd - Math.sin(h) * side;
-      try {
-        const v = scene.sampleHeight(Cartographic.fromDegrees(lon + e * mLon, lat + n * mLat), exclude as never, 0.2);
-        if (v !== undefined && Number.isFinite(v)) hits.push(v);
-      } catch {
-        // pick pass unavailable this frame
-      }
+    if (this.excludeKey !== this.sampleExclude.length) {
+      this.excludeList.length = 0;
+      this.excludeList.push(this.car, this.beamLeft, this.beamRight, ...this.sampleExclude);
+      this.excludeKey = this.sampleExclude.length;
     }
-    // Coarse photogrammetry LODs can report heights hundreds of meters off;
-    // keep only probes near the bare-earth terrain reference.
     this.refreshTerrainRef(lon, lat);
     const ref = this.terrainRef;
-    const sane = ref === undefined ? hits.filter((v) => v > -450) : hits.filter((v) => v > ref - 25 && v < ref + 60);
-    hits.length = 0;
-    hits.push(...sane);
-    if (hits.length === 0) return ref !== undefined && !this.tileHeightInit ? ref : undefined;
-    hits.sort((a, b) => a - b);
-    // Second-lowest rejects a single probe hitting a hole; the low end rejects
-    // tree canopy and vehicles baked into the photogrammetry.
-    const target = hits[Math.min(1, hits.length - 1)]!;
-    if (!this.tileHeightInit || Math.abs(target - this.height) > 8) {
+    const prev = this.height;
+    const init = this.tileHeightInit;
+    let top = Number.NEGATIVE_INFINITY;
+    let n = 0;
+    for (const [fwd, side] of CarController.PROBES) {
+      const e = sinH * fwd + cosH * side;
+      const nn = cosH * fwd - sinH * side;
+      this.probeCarto.longitude = CesiumMath.toRadians(lon + e * mLon);
+      this.probeCarto.latitude = CesiumMath.toRadians(lat + nn * mLat);
+      this.probeCarto.height = 0;
+      let v: number | undefined;
+      try {
+        v = scene.sampleHeight(this.probeCarto, this.excludeList as never, 0.2);
+      } catch {
+        v = undefined;
+      }
+      if (v === undefined || !Number.isFinite(v)) continue;
+      // Coarse LODs can be hundreds of meters off: stay near bare earth.
+      if (ref !== undefined ? v < ref - 25 || v > ref + 60 : v < -450) continue;
+      // Once settled, ignore canopy/vehicles baked into the mesh (sudden +1.2 m).
+      if (init && Math.abs(v - prev) < 8 && v > prev + 1.2) continue;
+      this.probeHits[n++] = v;
+      if (v > top) top = v;
+    }
+    const floor = ref !== undefined ? ref - 4 : Number.NEGATIVE_INFINITY;
+    if (n === 0) {
+      if (!init) return ref;
+      return Math.max(prev, floor);
+    }
+    if (!init || Math.abs(top - prev) > 8) {
       this.tileHeightInit = true;
       this.camInitialized = false;
-      return target;
+      return Math.max(top, floor);
     }
-    const prev = this.height;
-    return prev + Math.max(-1.5, Math.min(0.5, target - prev));
+    if (top >= prev) return top; // snap up: never below the surface
+    const maxDrop = 9 * Math.max(this.frameDt, 1 / 240);
+    return Math.max(top, prev - maxDrop, floor);
   }
   private tileHeightInit = false;
   private terrainRef: number | undefined;
@@ -641,14 +667,10 @@ export class CarController {
 
   private updateCamera(dt: number): void {
     const heading = this.vehicle.heading;
-    if (!this.camInitialized) {
-      this.chaseHeading = heading;
-    } else {
-      const delta = shortestAngle(this.chaseHeading, heading);
-      this.chaseHeading = normalizeHeading(
-        this.chaseHeading + delta * Math.min(1, CHASE_CAM.headingLagPerSec * dt),
-      );
-    }
+    // Rigid chase cam: locked to the car's heading, no yaw lag.
+    // Only vertical smoothing (bumps / photogrammetry noise), ~80 ms.
+    if (!this.camInitialized || Math.abs(this.camBaseH - this.height) > 6) this.camBaseH = this.height;
+    else this.camBaseH += (this.height - this.camBaseH) * Math.min(1, 12 * dt);
 
     if (this.cameraMode === "hood") {
       const dest = this.origin.toEcef(
@@ -670,35 +692,51 @@ export class CarController {
       return;
     }
 
+    // Fixed offset in the car's local frame (behind + up), rebuilt every frame
+    // straight from the car pose, so the car stays centered at any speed.
     const speed = Math.abs(this.vehicle.speed);
-    const back = CHASE_CAM.backM + Math.min(8, speed * CHASE_CAM.speedBackGain);
-    const up = CHASE_CAM.upM + Math.min(4, speed * CHASE_CAM.speedUpGain);
-    const dest = this.origin.toEcef(
-      this.vehicle.east - Math.sin(this.chaseHeading) * back,
-      this.vehicle.north - Math.cos(this.chaseHeading) * back,
-      this.localUp(up),
-      this.tmp,
+    const back = CHASE_CAM.backM + Math.min(2.5, speed * CHASE_CAM.speedBackGain);
+    const up = CHASE_CAM.upM + Math.min(1.2, speed * CHASE_CAM.speedUpGain);
+    const baseUp = this.camBaseH - this.originHeight;
+    let camUp = baseUp + up;
+    if (!this.tileSurface) {
+      // Free mode only: cheap globe clearance (no pick, no ray pull-in).
+      const c = this.origin.toEcef(
+        this.vehicle.east - Math.sin(heading) * back,
+        this.vehicle.north - Math.cos(heading) * back,
+        camUp,
+        this.tmp,
+      );
+      Cartographic.fromCartesian(c, undefined, this.camCarto);
+      const g = this.viewer.scene.globe.getHeight(this.camCarto);
+      if (g !== undefined && Number.isFinite(g)) {
+        camUp = Math.max(camUp, g + CHASE_CAM.minClearanceM - this.originHeight);
+      }
+    }
+    this.origin.toEcef(
+      this.vehicle.east - Math.sin(heading) * back,
+      this.vehicle.north - Math.cos(heading) * back,
+      camUp,
+      this.chasePos,
     );
-    const lifted = this.keepCarInSight(this.avoidTerrainAndBuildings(dest));
-    this.smoothTo(lifted, dt, false);
-
     const look = this.origin.toEcef(
       this.vehicle.east + Math.sin(heading) * CHASE_CAM.lookAheadM,
       this.vehicle.north + Math.cos(heading) * CHASE_CAM.lookAheadM,
-      this.localUp(VEHICLE.heightM * 0.55),
+      baseUp + VEHICLE.heightM * 0.55,
       this.tmp2,
     );
     const aim = this.headingPitchFromTo(this.chasePos, look);
-    this.viewer.camera.setView({
-      destination: this.chasePos,
-      orientation: {
-        heading: aim.heading,
-        pitch: aim.pitch,
-        roll: 0,
-      },
-    });
+    this.camOrient.heading = aim.heading;
+    this.camOrient.pitch = aim.pitch;
+    this.camOrient.roll = 0;
+    this.camView.destination = this.chasePos;
+    this.viewer.camera.setView(this.camView);
     this.camInitialized = true;
   }
+  private camBaseH = 0;
+  private readonly camCarto = new Cartographic();
+  private readonly camOrient = { heading: 0, pitch: 0, roll: 0 };
+  private readonly camView = { destination: new Cartesian3(), orientation: this.camOrient };
 
   private smoothTo(dest: Cartesian3, dt: number, snap: boolean): void {
     const easing = !this.camInitialized || snap ? 1 : Math.min(1, CHASE_CAM.lagPerSec * dt);
@@ -707,67 +745,6 @@ export class CarController {
     } else {
       Cartesian3.lerp(this.chasePos, dest, easing, this.chasePos);
     }
-  }
-
-  private avoidTerrainAndBuildings(dest: Cartesian3): Cartesian3 {
-    const carto = Cartographic.fromCartesian(dest);
-    const globeH = this.viewer.scene.globe.getHeight(carto);
-    let minH =
-      (globeH !== undefined && Number.isFinite(globeH) ? globeH : this.height) +
-      CHASE_CAM.minClearanceM;
-    try {
-      const sampled = this.viewer.scene.sampleHeight(carto);
-      const globeBase = globeH !== undefined && Number.isFinite(globeH) ? globeH : this.height;
-      // Ignore spikes from road ribbons or streaming tiles (they can lift the
-      // chase cam tens of meters and look straight down at a dark sheet).
-      if (
-        sampled !== undefined &&
-        Number.isFinite(sampled) &&
-        sampled < globeBase + 25
-      ) {
-        minH = Math.max(minH, sampled + CHASE_CAM.minClearanceM);
-      }
-    } catch {
-      // sampleHeight may fail while 3D tiles are still streaming.
-    }
-    if (carto.height >= minH) return dest;
-    carto.height = minH;
-    return Cartesian3.fromRadians(carto.longitude, carto.latitude, carto.height, undefined, this.tmp3);
-  }
-
-  /**
-   * Raise the chase cam until the sight line to the car roof clears the
-   * terrain between them (a crest behind the car used to hide it).
-   */
-  private keepCarInSight(cam: Cartesian3): Cartesian3 {
-    const camCarto = Cartographic.fromCartesian(cam);
-    const carCarto = Cartographic.fromCartesian(this.vehicleEcef());
-    const target = carCarto.height + VEHICLE.heightM;
-    const margin = 0.8;
-    let need = camCarto.height;
-    const probe = new Cartographic();
-    // Probe the near/middle part of the sight line only. Close to the car the
-    // (g - target) error is amplified by 1/(1-t), so terrain LOD noise there
-    // would launch the camera; the hiding crests sit near the camera anyway.
-    for (const t of [0.12, 0.25, 0.4, 0.55, 0.7]) {
-      probe.longitude = camCarto.longitude + (carCarto.longitude - camCarto.longitude) * t;
-      probe.latitude = camCarto.latitude + (carCarto.latitude - camCarto.latitude) * t;
-      const g = this.viewer.scene.globe.getHeight(probe);
-      if (g === undefined || !Number.isFinite(g)) continue;
-      // Sight line height at t must be >= ground + margin.
-      const required = (g + margin - target * t) / (1 - t);
-      if (required > need) need = required;
-    }
-    need = Math.min(need, camCarto.height + MAX_SIGHT_LIFT_M);
-    // Always rebuild into tmp3: vehicleEcef() above reuses this.tmp, which may
-    // be the same object as `cam`.
-    return Cartesian3.fromRadians(
-      camCarto.longitude,
-      camCarto.latitude,
-      Math.max(need, camCarto.height),
-      undefined,
-      this.tmp3,
-    );
   }
 
   private headingPitchFromTo(

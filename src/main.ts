@@ -42,6 +42,10 @@ import { Hud } from "./hud/Hud";
 import { Graphics } from "./graphics/Graphics";
 import { Gps } from "./gps/Gps";
 import { DriveHud } from "./hud/DriveHud";
+import { TeleportMenu } from "./teleport/TeleportMenu";
+import { CityLabels } from "./teleport/CityLabels";
+import { Compass } from "./hud/Compass";
+import { findCity, type City } from "./teleport/cities";
 import { isGoogleRoadsEnabled } from "./roads/googleRoutes";
 import { addRoadOverlay } from "./roads/RoadOverlay";
 import { RoadNetwork } from "./roads/RoadNetwork";
@@ -90,6 +94,8 @@ export type EarthDriveApi = {
   graphics?: Graphics;
   googleTileset?: Cesium3DTileset;
   car?: CarController;
+  teleportToCity?: (name: string) => Promise<boolean>;
+  tileDirStats?: { ahead: number; behind: number; side: number };
   gps?: Gps;
 };
 
@@ -288,6 +294,22 @@ let ionBuildingsLoaded = false;
 let imageryControls: ImageryToggle | undefined;
 let roadNetwork: RoadNetwork | undefined;
 let googleTileset: Cesium3DTileset | undefined;
+
+/** Debug: count tile content loads in front of vs. behind the camera. */
+const tileDirStats = { ahead: 0, behind: 0, side: 0 };
+function trackTileDirections(tileset: Cesium3DTileset): void {
+  const toTile = new Cartesian3();
+  tileset.tileLoad.addEventListener((tile: { boundingSphere: { center: Cartesian3; radius: number } }) => {
+    const cam = viewer.camera;
+    const bs = tile.boundingSphere;
+    Cartesian3.subtract(bs.center, cam.positionWC, toTile);
+    const dist = Cartesian3.magnitude(toTile);
+    const along = Cartesian3.dot(toTile, cam.directionWC);
+    if (dist <= bs.radius || along > bs.radius) tileDirStats.ahead += 1;
+    else if (along < -bs.radius) tileDirStats.behind += 1;
+    else tileDirStats.side += 1;
+  });
+}
 let gps: Gps | undefined;
 
 async function loadGoogleTiles(): Promise<boolean> {
@@ -301,15 +323,28 @@ async function loadGoogleTiles(): Promise<boolean> {
       },
       {
         showCreditsOnScreen: true,
-        maximumScreenSpaceError: 16,
+        // Only what's in view, at full detail: frustum culling stays on, no
+        // sibling/ancestor/flight preloading, no foveated or dynamic SSE
+        // (both blur street level), and requests keep flowing while driving.
+        maximumScreenSpaceError: 8,
+        cullWithChildrenBounds: true,
         preloadFlightDestinations: false,
         preloadWhenHidden: false,
-        cacheBytes: 768 * 1024 * 1024,
-        maximumCacheOverflowBytes: 256 * 1024 * 1024,
+        loadSiblings: false,
+        skipLevelOfDetail: true,
+        immediatelyLoadDesiredLevelOfDetail: true,
+        skipScreenSpaceErrorFactor: 16,
+        baseScreenSpaceError: 1024,
+        foveatedScreenSpaceError: false,
+        dynamicScreenSpaceError: false,
+        cullRequestsWhileMoving: false,
+        progressiveResolutionHeightFraction: 0.5,
+        cacheBytes: 2048 * 1024 * 1024,
+        maximumCacheOverflowBytes: 1024 * 1024 * 1024,
       },
     );
-    // Dynamic SSE drops street-level detail to a few root tiles at chase-cam height.
     tileset.dynamicScreenSpaceError = false;
+    trackTileDirections(tileset);
     graphics.styleGoogleTiles(tileset);
     if (ionToken) {
       // Bare-earth reference for the car's tile-height probe (globe stays hidden).
@@ -445,6 +480,11 @@ async function setupDriving(): Promise<void> {
       if (mapMode === "google") car.tileSurface = true;
       gps = new Gps(viewer, network, car, () => mapMode === "google");
       new DriveHud(car, network, gps, () => JulianDate.toDate(viewer.clock.currentTime));
+      teleportMenu = new TeleportMenu((c) => void teleportToCity(c));
+      const labels = new CityLabels(viewer);
+      const drivingNow = () => Boolean(car?.driving);
+      new Compass(viewer, drivingNow);
+      viewer.scene.preRender.addEventListener(() => labels.setVisible(!drivingNow()));
     } else {
       const graph = await RoadGraph.load("/data/kingsport-roads.json");
       const overlay = await addRoadOverlay(viewer, graph);
@@ -470,6 +510,59 @@ async function boot(): Promise<void> {
     await enableFreeMap();
   } else {
     await setupDriving();
+  }
+  const cityParam = new URLSearchParams(location.search).get("city");
+  if (cityParam) {
+    const c = findCity(cityParam);
+    if (c) await teleportToCity(c);
+    else console.warn("Unknown ?city=", cityParam);
+  }
+}
+
+let teleportMenu: TeleportMenu | undefined;
+
+/** Wait (bounded) for the Google tileset to finish loading what's in view. */
+async function waitForTiles(maxMs: number): Promise<void> {
+  const ts = googleTileset;
+  if (!ts) return;
+  const t0 = performance.now();
+  // Let at least a few frames run so the new view issues requests.
+  await new Promise((r) => window.setTimeout(r, 400));
+  while (!ts.tilesLoaded && performance.now() - t0 < maxMs) {
+    await new Promise((r) => window.setTimeout(r, 200));
+  }
+}
+
+/**
+ * Menu jump only (driving stays 1:1): stream the city's road tiles, park the
+ * camera above it and wait for the 3D tiles, then drop the car on the nearest
+ * road and clear any GPS route.
+ */
+async function teleportToCity(c: City): Promise<boolean> {
+  if (!car) return false;
+  const menu = teleportMenu;
+  menu?.setLoading(`Teleporting to ${c.name}, ${c.state}…`);
+  try {
+    gps?.clear();
+    car.exitCar();
+    viewer.camera.setView({
+      destination: Cartesian3.fromDegrees(c.lon, c.lat, 600),
+      orientation: { heading: 0, pitch: CesiumMath.toRadians(-60), roll: 0 },
+    });
+    if (roadNetwork) await roadNetwork.setCenter(c.lon, c.lat, true);
+    await waitForTiles(20000);
+    let ok = await car.enterCar({ longitude: c.lon, latitude: c.lat, speedMps: 0, searchRadiusM: 800 });
+    if (ok) {
+      menu?.setLoading(`Loading ${c.name} streets…`);
+      await waitForTiles(25000);
+      // Re-seat on the now-detailed surface.
+      ok = await car.enterCar({ longitude: c.lon, latitude: c.lat, speedMps: 0, searchRadiusM: 800 });
+    } else {
+      console.warn(`No road tiles near ${c.name}; staying in fly mode.`);
+    }
+    return ok;
+  } finally {
+    menu?.setLoading(undefined);
   }
 }
 
@@ -576,6 +669,10 @@ window.earthDrive = {
   ionBuildingsLoaded,
   setLocalTime,
   teleportTo,
+  teleportToCity: (name: string) => {
+    const c = findCity(name);
+    return c ? teleportToCity(c) : Promise.resolve(false);
+  },
   advanceAlongRoad: (meters) => car?.advanceAlongRoad(meters) ?? Promise.resolve(false),
   getTileStats: () => roadNetwork?.getStats(),
   getTileEvents: () => roadNetwork?.events ?? [],
@@ -583,6 +680,7 @@ window.earthDrive = {
   get gps() {
     return gps;
   },
+  tileDirStats,
   get car() {
     return car;
   },

@@ -259,3 +259,16 @@ body.is-driving .speed-sign { top: 14px; width: 92px; }
   border-radius: 10px; border: 2px solid #46b9ff; background: rgba(16,18,24,.92); color: #fff; outline: none;
 }
 .gps-search__msg { margin-top: 6px; color: #dfe9f5; font: 14px system-ui, sans-serif; text-shadow: 0 1px 2px #000; }
+.ed-toast { position: fixed; bottom: 70px; left: 50%; transform: translateX(-50%); z-index: 40; padding: 8px 16px; border-radius: 8px; background: rgba(16,18,24,.88); color: #fff; font: 500 15px system-ui, sans-serif; }
+.ed-toast[hidden] { display: none; }
+.tp-menu { position: fixed; top: 80px; left: 50%; transform: translateX(-50%); width: 340px; z-index: 50; background: rgba(14,16,22,.94); color: #fff; border-radius: 12px; padding: 12px; font: 14px system-ui, sans-serif; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+.tp-menu[hidden], .tp-loading[hidden] { display: none; }
+.tp-title { font-weight: 600; margin-bottom: 8px; } .tp-title span { opacity: .5; font-weight: 400; }
+.tp-input { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; border: 1px solid #333; background: #0b0c10; color: #fff; font-size: 15px; outline: none; }
+.tp-list { max-height: 340px; overflow-y: auto; margin-top: 8px; }
+.tp-item { padding: 6px 10px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; }
+.tp-item span { opacity: .5; } .tp-item:hover, .tp-item--sel { background: rgba(0,200,255,.22); }
+.tp-loading { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; background: rgba(5,6,10,.72); color: #fff; font: 600 20px system-ui, sans-serif; }
+.compass-tape { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); width: 420px; height: 44px; z-index: 19; pointer-events: none; }
+.compass-mini { position: fixed; right: 78px; bottom: 222px; width: 60px; height: 60px; z-index: 20; pointer-events: none; }
+.compass-tape[hidden], .compass-mini[hidden] { display: none; }

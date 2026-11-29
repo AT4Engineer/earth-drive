@@ -65,7 +65,7 @@ export class Hud {
       </dl>
       <p class="hud__hint" data-hud="hint">
         WASD move · Q/E down/up · drag look<br />
-        Shift boost · scroll speed · F enter car
+        Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics
       </p>
       <div class="speed-sign" data-hud="sign" hidden>
         <div class="speed-sign__label">SPEED LIMIT</div>
@@ -104,8 +104,8 @@ export class Hud {
     this.hintEl.innerHTML = this.driving
       ? "WASD / arrows drive · Space handbrake<br />C camera · F exit car · M imagery"
       : enabled
-        ? "WASD move · Q/E down/up · drag look<br />Shift boost · scroll speed · F enter car · M imagery"
-        : "WASD move · Q/E down/up · drag look<br />Shift boost · scroll speed · F enter car";
+        ? "WASD move · Q/E down/up · drag look<br />Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics · M imagery"
+        : "WASD move · Q/E down/up · drag look<br />Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics";
   }
 
   setDriving(driving: boolean): void {

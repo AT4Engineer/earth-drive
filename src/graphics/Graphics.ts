@@ -66,7 +66,8 @@ export class Graphics {
     viewer.shadows = true;
     shadowMap.softShadows = true;
     shadowMap.darkness = 0.38;
-    shadowMap.maximumDistance = 320;
+    // Tight single-range shadows sized to the chase cam (cheaper, sharper).
+    shadowMap.maximumDistance = 140;
     shadowMap.fadingEnabled = true;
 
     // Subtle filmic grade: warm highlights, slight vignette and contrast.
@@ -102,7 +103,12 @@ export class Graphics {
     );
     this.apply();
     window.addEventListener("keydown", (e) => {
-      if (e.code === "KeyQ" && !e.repeat && !e.ctrlKey && !e.metaKey) this.cycle();
+      // O = graphics options (Q is fly-down).
+      if (e.code === "KeyO" && !e.repeat && !e.ctrlKey && !e.metaKey) {
+        const q = this.cycle();
+        this.toast(`Graphics: ${q} — Shift+F toggles FPS`);
+      }
+      if (e.code === "KeyF" && e.shiftKey && !e.repeat) this.toggleFps();
     });
     viewer.clock.onTick.addEventListener(() => this.tick());
   }
@@ -131,11 +137,18 @@ export class Graphics {
   private apply(): void {
     const scene = this.viewer.scene;
     const q = this.quality;
-    scene.msaaSamples = q === "high" ? 4 : q === "medium" ? 2 : 1;
-    scene.shadowMap.size = q === "high" ? 4096 : q === "medium" ? 2048 : 1024;
-    scene.shadowMap.softShadows = q !== "low";
+    // High: 4x MSAA instead of FXAA. Medium/low: FXAA only (cheap).
+    scene.msaaSamples = q === "high" ? 4 : 1;
+    scene.postProcessStages.fxaa.enabled = q !== "high";
+    scene.shadowMap.size = q === "low" ? 1024 : 2048;
+    scene.shadowMap.softShadows = q === "high";
     this.viewer.shadows = !new URLSearchParams(location.search).has("noshadows");
-    this.viewer.resolutionScale = q === "low" ? 0.75 : 1;
+    // Render at the device pixel ratio, capped (Retina: 1.5 on high).
+    this.viewer.useBrowserRecommendedResolution = false;
+    const dpr = window.devicePixelRatio || 1;
+    const cap = q === "high" ? 1.5 : q === "medium" ? 1.0 : 0.75;
+    this.viewer.resolutionScale = Math.min(dpr, cap) / dpr;
+    if (this.googleTiles) this.googleTiles.maximumScreenSpaceError = q === "high" ? 8 : q === "medium" ? 12 : 16;
     const ao = scene.postProcessStages.ambientOcclusion;
     ao.enabled = q === "high";
     ao.uniforms.intensity = 2.2;
@@ -195,8 +208,31 @@ export class Graphics {
    * night and dusk read correctly.
    */
   styleGoogleTiles(tileset: Cesium3DTileset): void {
-    tileset.shadows = ShadowMode.ENABLED;
+    // Receive only: the photogrammetry has baked shadows; casting from every
+    // tile is expensive and self-shadows the coarse meshes. The car still
+    // casts onto the road.
+    tileset.shadows = ShadowMode.RECEIVE_ONLY;
     this.googleTiles = tileset;
+    this.apply();
+  }
+
+  private toastEl?: HTMLElement;
+  private toastTimer = 0;
+  toast(text: string): void {
+    if (!this.toastEl) {
+      this.toastEl = document.createElement("div");
+      this.toastEl.className = "ed-toast";
+      document.body.appendChild(this.toastEl);
+    }
+    this.toastEl.textContent = text;
+    this.toastEl.hidden = false;
+    window.clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => { if (this.toastEl) this.toastEl.hidden = true; }, 2500);
+  }
+
+  /** FPS counter (Shift+F). */
+  toggleFps(): void {
+    this.viewer.scene.debugShowFramesPerSecond = !this.viewer.scene.debugShowFramesPerSecond;
   }
   private googleTiles?: Cesium3DTileset;
   nightNow = 0;
