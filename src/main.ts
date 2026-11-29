@@ -39,6 +39,7 @@ import {
   probeTerrarium,
 } from "./freeMap/terrariumTerrain";
 import { Hud } from "./hud/Hud";
+import { Graphics } from "./graphics/Graphics";
 import { isGoogleRoadsEnabled } from "./roads/googleRoutes";
 import { addRoadOverlay } from "./roads/RoadOverlay";
 import { RoadNetwork } from "./roads/RoadNetwork";
@@ -84,6 +85,9 @@ export type EarthDriveApi = {
   advanceAlongRoad: (meters: number) => Promise<boolean>;
   getTileStats: () => TileStats | undefined;
   getTileEvents: () => TileLoadEvent[];
+  graphics?: Graphics;
+  googleTileset?: Cesium3DTileset;
+  car?: CarController;
 };
 
 declare global {
@@ -228,6 +232,7 @@ if (viewer.scene.skyAtmosphere) {
 viewer.scene.backgroundColor = Color.BLACK;
 viewer.scene.globe.baseColor = Color.fromCssColorString("#0b1220");
 viewer.scene.globe.depthTestAgainstTerrain = true;
+const graphics = new Graphics(viewer);
 // Default off until we know which path we're on; free mode turns it back on.
 viewer.scene.globe.show = false;
 
@@ -258,6 +263,7 @@ let imageryMode: ImageryMode | "google" = "satellite";
 let ionBuildingsLoaded = false;
 let imageryControls: ImageryToggle | undefined;
 let roadNetwork: RoadNetwork | undefined;
+let googleTileset: Cesium3DTileset | undefined;
 
 async function loadGoogleTiles(): Promise<boolean> {
   if (!apiKey) return false;
@@ -268,10 +274,29 @@ async function loadGoogleTiles(): Promise<boolean> {
         key: apiKey,
         onlyUsingWithGoogleGeocoder: true,
       },
-      { showCreditsOnScreen: true },
+      {
+        showCreditsOnScreen: true,
+        maximumScreenSpaceError: 16,
+        preloadFlightDestinations: false,
+        preloadWhenHidden: false,
+        cacheBytes: 768 * 1024 * 1024,
+        maximumCacheOverflowBytes: 256 * 1024 * 1024,
+      },
     );
+    graphics.styleGoogleTiles(tileset);
+    if (ionToken) {
+      // Bare-earth reference for the car's tile-height probe (globe stays hidden).
+      try {
+        viewer.terrainProvider = await CesiumTerrainProvider.fromIonAssetId(ION_TERRAIN_ASSET_ID);
+      } catch (error) {
+        console.warn("Ion terrain unavailable for height reference", error);
+      }
+    }
     viewer.scene.primitives.add(tileset);
+    googleTileset = tileset;
+    // Per Google's guidance: photorealistic tiles replace the globe entirely.
     viewer.scene.globe.show = false;
+    viewer.scene.skyAtmosphere!.show = true;
     mapMode = "google";
     terrainMode = "none";
     imageryMode = "google";
@@ -324,6 +349,7 @@ async function enableFreeMap(): Promise<void> {
   if (ionToken) {
     try {
       const tileset = await Cesium3DTileset.fromIonAssetId(ION_OSM_BUILDINGS_ASSET_ID);
+      graphics.styleBuildings(tileset);
       viewer.scene.primitives.add(tileset);
       ionBuildingsOk = true;
       ionBuildingsLoaded = true;
@@ -385,9 +411,11 @@ async function setupDriving(): Promise<void> {
     const ok = await network.initialize();
     if (ok) {
       roadNetwork = network;
+      if (mapMode === "google") network.overlaysEnabled = false;
       await network.setCenter(START.longitude, START.latitude, { force: true, awaitOverlays: false });
       console.info("Road streaming ready.", network.getStats());
       car = new CarController(viewer, fly, hud, network, network);
+      if (mapMode === "google") car.tileSurface = true;
     } else {
       const graph = await RoadGraph.load("/data/kingsport-roads.json");
       const overlay = await addRoadOverlay(viewer, graph);
@@ -440,17 +468,18 @@ function applyNightLook(): void {
     hour: "numeric",
     hourCycle: "h23",
   }).formatToParts(date);
-  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 12);
-  const night = hour >= 17 || hour < 7;
+  void parts;
+  const night = graphics.nightFactor();
   if (viewer.scene.skyAtmosphere) {
-    viewer.scene.skyAtmosphere.brightnessShift = night ? -0.7 : 0;
-    viewer.scene.skyAtmosphere.saturationShift = night ? -0.15 : 0;
+    viewer.scene.skyAtmosphere.brightnessShift = -0.5 * night;
+    viewer.scene.skyAtmosphere.saturationShift = -0.15 * night;
   }
   const count = viewer.imageryLayers.length;
   for (let i = 0; i < count; i += 1) {
     const layer = viewer.imageryLayers.get(i);
-    layer.brightness = night ? 0.4 : 1;
-    layer.contrast = night ? 1.2 : 1;
+    layer.brightness = 1 - 0.55 * night;
+    layer.contrast = 1 + 0.15 * night;
+    layer.saturation = 1.05;
   }
 }
 
@@ -521,6 +550,13 @@ window.earthDrive = {
   advanceAlongRoad: (meters) => car?.advanceAlongRoad(meters) ?? Promise.resolve(false),
   getTileStats: () => roadNetwork?.getStats(),
   getTileEvents: () => roadNetwork?.events ?? [],
+  graphics,
+  get car() {
+    return car;
+  },
+  get googleTileset() {
+    return googleTileset;
+  },
 };
 
 

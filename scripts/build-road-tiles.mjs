@@ -122,6 +122,8 @@ function parseArgs(argv) {
     else if (a === "--z") args.z = Number(argv[++i]);
     else if (a === "--out") args.out = path.resolve(argv[++i]);
     else if (a === "--download") args.download = true;
+    else if (a === "--no-manifest") args.noManifest = true;
+    else if (a === "--manifest-only") args.manifestOnly = true;
     else if (a === "--help" || a === "-h") args.help = true;
   }
   return args;
@@ -374,6 +376,9 @@ function encodeTile(z, x, y, polylines) {
     if (pl.name) rec.a = pl.name;
     if (pl.ref) rec.r = pl.ref;
     if (pl.maxspeedDefaulted) rec.d = 1;
+    if (pl.bridge) rec.b = 1;
+    if (pl.tunnel) rec.t = 1;
+    if (pl.layer) rec.y = pl.layer;
     ways.push(rec);
   }
   return {
@@ -402,8 +407,30 @@ function tilePath(outDir, z, x, y) {
   return path.join(outDir, String(z), String(x), `${y}.json`);
 }
 
+const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4));
 function mergeAndWrite(outDir, z, x, y, incoming) {
   const file = tilePath(outDir, z, x, y);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lock = `${file}.lock`;
+  for (let tries = 0; ; tries += 1) {
+    try {
+      fs.mkdirSync(lock);
+      break;
+    } catch {
+      if (tries > 3000) {
+        fs.rmSync(lock, { recursive: true, force: true });
+      }
+      Atomics.wait(SLEEP_BUF, 0, 0, 10);
+    }
+  }
+  try {
+    return mergeAndWriteLocked(outDir, z, x, y, incoming, file);
+  } finally {
+    fs.rmSync(lock, { recursive: true, force: true });
+  }
+}
+
+function mergeAndWriteLocked(outDir, z, x, y, incoming, file) {
   let polylines = incoming;
   if (fs.existsSync(file)) {
     const existing = decodeTile(JSON.parse(fs.readFileSync(file, "utf8")));
@@ -423,6 +450,9 @@ function mergeAndWrite(outDir, z, x, y, incoming) {
         name: w.a,
         ref: w.r,
         maxspeedDefaulted: Boolean(w.d),
+        bridge: w.b ? 1 : 0,
+        tunnel: w.t ? 1 : 0,
+        layer: w.y ?? 0,
         coords,
       });
     }
@@ -430,19 +460,25 @@ function mergeAndWrite(outDir, z, x, y, incoming) {
   }
   const encoded = encodeTile(z, x, y, polylines);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(encoded));
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(encoded));
+  fs.renameSync(tmp, file);
   return encoded.w.length;
 }
 
+function regionRel(region) {
+  return REGIONS[region] ?? `north-america/us/${region}-latest.osm.pbf`;
+}
+
 function pbfLocalPath(region) {
-  const rel = REGIONS[region];
+  const rel = regionRel(region);
   if (!rel) return undefined;
   const base = path.basename(rel);
   return path.join(RAW, base);
 }
 
 async function maybeDownload(region) {
-  const rel = REGIONS[region];
+  const rel = regionRel(region);
   const dest = pbfLocalPath(region);
   if (!dest) throw new Error(`Unknown region: ${region}`);
   if (fs.existsSync(dest) && fs.statSync(dest).size > 1000) return dest;
@@ -528,6 +564,9 @@ async function processRegion(region, z, outDir) {
       maxspeedDefaulted: parsed === undefined,
       name: way.tags.name,
       ref: way.tags.ref,
+      bridge: way.tags.bridge && way.tags.bridge !== "no" ? 1 : 0,
+      tunnel: way.tags.tunnel && way.tags.tunnel !== "no" ? 1 : 0,
+      layer: Number.parseInt(way.tags.layer ?? "0", 10) || 0,
     };
     for (const key of tilesTouched(coords, z)) {
       const [xs, ys] = key.split("/");
@@ -588,12 +627,7 @@ async function main() {
     console.log(`Usage: node scripts/build-road-tiles.mjs [--regions tennessee,virginia,north-carolina] [--z 12] [--out public/data/roads] [--download]`);
     return;
   }
-  for (const r of args.regions) {
-    if (!REGIONS[r]) {
-      console.error(`Unknown region "${r}". Known: ${Object.keys(REGIONS).join(", ")}`);
-      process.exit(1);
-    }
-  }
+
   fs.mkdirSync(args.out, { recursive: true });
 
   const free = (() => {
@@ -609,7 +643,7 @@ async function main() {
     for (const r of args.regions) await maybeDownload(r);
   }
 
-  const missing = args.regions.filter((r) => !fs.existsSync(pbfLocalPath(r)));
+  const missing = args.manifestOnly ? [] : args.regions.filter((r) => !fs.existsSync(pbfLocalPath(r)));
   if (missing.length) {
     console.error(`Missing PBFs for: ${missing.join(", ")}`);
     console.error(`Place them in ${RAW} or re-run with --download.`);
@@ -619,10 +653,14 @@ async function main() {
 
   console.log(`Building z${args.z} tiles -> ${args.out}`);
   console.log(`Regions: ${args.regions.join(", ")}`);
-  for (const region of args.regions) {
-    await processRegion(region, args.z, args.out);
-    if (global.gc) global.gc();
+  if (!args.manifestOnly) {
+    for (const region of args.regions) {
+      await processRegion(region, args.z, args.out);
+      console.log(`REGION_DONE ${region}`);
+      if (global.gc) global.gc();
+    }
   }
+  if (args.noManifest) return;
 
   const byY = listExistingTiles(args.out, args.z);
   const tiles = {};

@@ -1,4 +1,4 @@
-import { Cartographic, Credit, type Viewer } from "cesium";
+import { Credit, type Viewer } from "cesium";
 import { RoadGraph, type RoadHit, type RoadQuery } from "./RoadGraph";
 import { addRoadOverlay, type RoadOverlayHandle } from "./RoadOverlay";
 import {
@@ -36,12 +36,15 @@ type CacheEntry = {
   key: string;
   graph: RoadGraph;
   overlay?: RoadOverlayHandle;
+  /** In-flight ribbon build, so overlapping setCenter calls never build twice. */
+  building?: Promise<void>;
   lastUsed: number;
 };
 
 const DEFAULT_RING = 2;
 const DEFAULT_CACHE = 48;
 const UPDATE_MIN_M = 400;
+const MAX_PARALLEL_BUILDS = 2;
 
 const METERS_PER_DEG_LAT = 110540;
 
@@ -55,12 +58,12 @@ export class RoadNetwork implements RoadQuery {
   private readonly cache = new Map<string, CacheEntry>();
   private readonly inflight = new Map<string, Promise<CacheEntry | undefined>>();
   private evictions = 0;
+  private activeBuilds = 0;
+  private readonly buildQueue: Array<() => void> = [];
   private loads = 0;
   private failed = 0;
   private lastCenter?: { longitude: number; latitude: number };
   private creditAdded = false;
-  private rebuildTimer: ReturnType<typeof setTimeout> | undefined;
-  private rebuildGen = 0;
   readonly events: TileLoadEvent[] = [];
 
   constructor(
@@ -139,7 +142,16 @@ export class RoadNetwork implements RoadQuery {
     const needed = tilesInRing(longitude, latitude, this.ring, this.z);
     const neededKeys = new Set(needed.map((t) => tileKey(this.z, t.x, t.y)));
 
-    const present = needed.filter((t) => !this.manifest || manifestHasTile(this.manifest, t.x, t.y));
+    const center = tilesInRing(longitude, latitude, 0, this.z)[0];
+    const present = needed
+      .filter((t) => !this.manifest || manifestHasTile(this.manifest, t.x, t.y))
+      // Build the car's own tile first, then outward.
+      .sort((a, b) =>
+        center
+          ? Math.max(Math.abs(a.x - center.x), Math.abs(a.y - center.y)) -
+            Math.max(Math.abs(b.x - center.x), Math.abs(b.y - center.y))
+          : 0,
+      );
     // Fetch graphs first so nearest() works even if ribbons are still building.
     await Promise.all(present.map((t) => this.ensureTile(tileKey(this.z, t.x, t.y), false)));
 
@@ -153,11 +165,38 @@ export class RoadNetwork implements RoadQuery {
     }
     this.evict(neededKeys);
 
-    if (awaitOverlays) await this.waitForTerrain(longitude, latitude);
+    // Ribbon heights come from the terrain provider at a fixed level, so they
+    // no longer depend on what the globe has rendered and need no rebuild.
     const overlays = present.map((t) => this.ensureTile(tileKey(this.z, t.x, t.y), true));
-    if (awaitOverlays) await Promise.all(overlays);
-    else void Promise.all(overlays);
-    this.scheduleOverlayRebuild(neededKeys);
+    if (awaitOverlays) {
+      // Only block on the car's own tile; the rest of the ring fills in behind.
+      await overlays[0];
+    }
+    void Promise.all(overlays);
+  }
+
+  /** Top-of-asphalt height at lon/lat from the loaded ribbons, if any. */
+  surfaceHeight(longitude: number, latitude: number, near?: number): number | undefined {
+    const key = this.keyFor(longitude, latitude);
+    const own = this.cache.get(key)?.overlay?.surfaceHeight(longitude, latitude, near);
+    if (own !== undefined) return own;
+    for (const entry of this.cache.values()) {
+      const h = entry.overlay?.surfaceHeight(longitude, latitude, near);
+      if (h !== undefined) return h;
+    }
+    return undefined;
+  }
+
+  /** Deck height of a specific way near lon/lat (bridges stay on their deck). */
+  deckHeight(wayId: number, longitude: number, latitude: number): number | undefined {
+    const key = this.keyFor(longitude, latitude);
+    const own = this.cache.get(key)?.overlay?.deckHeightForWay(wayId, longitude, latitude);
+    if (own !== undefined) return own;
+    for (const entry of this.cache.values()) {
+      const h = entry.overlay?.deckHeightForWay(wayId, longitude, latitude);
+      if (h !== undefined) return h;
+    }
+    return undefined;
   }
 
   nearest(
@@ -181,51 +220,7 @@ export class RoadNetwork implements RoadQuery {
   }
 
 
-  async rebuildVisibleOverlays(keys?: Set<string>): Promise<void> {
-    const targets = [...this.cache.values()].filter((e) => e.overlay && (!keys || keys.has(e.key)));
-    for (const entry of targets) {
-      // Build the replacement first so the road is never missing a ribbon.
-      const next = await addRoadOverlay(this.viewer, entry.graph);
-      entry.overlay?.destroy();
-      entry.overlay = next;
-    }
-  }
-
-  private scheduleOverlayRebuild(keys: Set<string>): void {
-    if (this.rebuildTimer !== undefined) clearTimeout(this.rebuildTimer);
-    const gen = ++this.rebuildGen;
-    this.rebuildTimer = setTimeout(() => {
-      this.rebuildTimer = undefined;
-      if (gen !== this.rebuildGen) return;
-      void this.rebuildVisibleOverlays(keys);
-    }, 2500);
-  }
-
-  private async waitForTerrain(longitude: number, latitude: number, ms = 4000): Promise<void> {
-    const carto = Cartographic.fromDegrees(longitude, latitude);
-    const start = performance.now();
-    let last: number | undefined;
-    let stable = 0;
-    while (performance.now() - start < ms) {
-      const h = this.viewer.scene.globe.getHeight(carto);
-      if (h !== undefined && Number.isFinite(h)) {
-        if (last !== undefined && Math.abs(h - last) < 0.25) {
-          stable += 1;
-          if (stable >= 2) return;
-        } else {
-          stable = 0;
-        }
-        last = h;
-      }
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 200);
-      });
-    }
-  }
-
   destroy(): void {
-    if (this.rebuildTimer !== undefined) clearTimeout(this.rebuildTimer);
-    this.rebuildTimer = undefined;
     for (const entry of this.cache.values()) {
       entry.overlay?.destroy();
     }
@@ -243,9 +238,7 @@ export class RoadNetwork implements RoadQuery {
     const existing = this.cache.get(key);
     if (existing) {
       existing.lastUsed = performance.now();
-      if (withOverlay && !existing.overlay) {
-        existing.overlay = await addRoadOverlay(this.viewer, existing.graph);
-      }
+      if (withOverlay) await this.buildOverlay(existing);
       return existing;
     }
     const pending = this.inflight.get(key);
@@ -257,6 +250,64 @@ export class RoadNetwork implements RoadQuery {
     } finally {
       this.inflight.delete(key);
     }
+  }
+
+  /** Google 3D Tiles already show real asphalt and paint; skip our meshes. */
+  overlaysEnabled = true;
+
+  private buildOverlay(entry: CacheEntry): Promise<void> {
+    if (entry.overlay || !this.overlaysEnabled) return Promise.resolve();
+    if (!entry.building) {
+      entry.building = this.runLimited(() => {
+        // Skip work for tiles that left the ring while queued.
+        if (this.cache.get(entry.key) !== entry || !this.inRing(entry.key)) return Promise.resolve(undefined);
+        return addRoadOverlay(this.viewer, entry.graph);
+      })
+        .then((overlay) => {
+          if (!overlay) return;
+          // Tile may have been evicted or left the ring while building.
+          if (this.cache.get(entry.key) !== entry || (this.lastCenter && !this.inRing(entry.key))) {
+            overlay.destroy();
+          } else {
+            entry.overlay = overlay;
+          }
+        })
+        .catch((error: unknown) => {
+          console.warn(`Road overlay ${entry.key} failed:`, error);
+        })
+        .finally(() => {
+          entry.building = undefined;
+        });
+    }
+    return entry.building;
+  }
+
+  /**
+   * Ribbon builds sample terrain tiles straight from the provider (unthrottled),
+   * so cap how many run at once; 25 parallel builds exhausted Chrome's
+   * request slots (net::ERR_INSUFFICIENT_RESOURCES) and dropped heights.
+   */
+  private runLimited<T>(task: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const start = (): void => {
+        this.activeBuilds += 1;
+        task()
+          .then(resolve, reject)
+          .finally(() => {
+            this.activeBuilds -= 1;
+            this.buildQueue.shift()?.();
+          });
+      };
+      if (this.activeBuilds < MAX_PARALLEL_BUILDS) start();
+      else this.buildQueue.push(start);
+    });
+  }
+
+  private inRing(key: string): boolean {
+    if (!this.lastCenter) return true;
+    const { x, y } = parseTileKey(key);
+    const c = tilesInRing(this.lastCenter.longitude, this.lastCenter.latitude, 0, this.z)[0];
+    return !c || (Math.abs(x - c.x) <= this.ring && Math.abs(y - c.y) <= this.ring);
   }
 
   private async fetchTile(key: string, withOverlay: boolean): Promise<CacheEntry | undefined> {
@@ -275,10 +326,8 @@ export class RoadNetwork implements RoadQuery {
         graph,
         lastUsed: performance.now(),
       };
-      if (withOverlay) {
-        entry.overlay = await addRoadOverlay(this.viewer, graph);
-      }
       this.cache.set(key, entry);
+      if (withOverlay) await this.buildOverlay(entry);
       this.loads += 1;
       this.note("load", key);
       return entry;

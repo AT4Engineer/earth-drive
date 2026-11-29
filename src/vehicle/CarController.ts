@@ -1,8 +1,10 @@
 import {
   Cartesian3,
   Cartographic,
+  EllipsoidTerrainProvider,
   Color,
-  ColorBlendMode,
+  ShadowMode,
+  TranslationRotationScale,
   ConstantPositionProperty,
   ConstantProperty,
   HeadingPitchRoll,
@@ -58,9 +60,13 @@ const DRIVE_CODES = new Set([
   "Space",
 ]);
 
-const SEDAN_URI: string = (window as any).__SEDAN_URI ?? "/models/sedan.gltf";
+/** Upper bound on how far the sight-line check may raise the chase cam. */
+const MAX_SIGHT_LIFT_M = 18;
+/** Globe may lift the car above the ribbon by at most this much. */
+const ROAD_BUMP_TOLERANCE_M = 2;
+const SEDAN_URI = "/models/car.glb";
+const WHEEL_RADIUS_M = 0.34;
 const BEAM_COLOR = Color.fromCssColorString("#ffe9a0").withAlpha(0.82);
-const SILHOUETTE = Color.fromCssColorString("#ffe27a");
 
 function powertrain(speedMps: number): { gear: string; rpm: number } {
   const mph = speedMps * 2.236936;
@@ -146,16 +152,13 @@ export class CarController {
       orientation: this.bodyOrientation,
       model: {
         uri: SEDAN_URI,
-        minimumPixelSize: 64,
-        maximumScale: 3,
-        silhouetteColor: SILHOUETTE,
-        silhouetteSize: 2.5,
-        color: Color.fromCssColorString("#ff8a3a"),
-        colorBlendMode: ColorBlendMode.HIGHLIGHT,
-        colorBlendAmount: 0.28,
+        minimumPixelSize: 48,
+        maximumScale: 2,
+        scale: 1.03,
         runAnimations: false,
         incrementallyLoadTextures: false,
-        lightColor: Color.WHITE,
+        shadows: ShadowMode.ENABLED,
+        nodeTransformations: this.wheelTransforms,
       },
       show: false,
     });
@@ -390,10 +393,89 @@ export class CarController {
     return this.height - this.originHeight + extra;
   }
 
+  /**
+   * Ground under the car: the higher of the rendered globe surface and the
+   * asphalt ribbon top. The ribbon is built from terrain sampled at a fixed
+   * level, so while the globe is still at a coarse LOD the car rides on the
+   * visible road instead of sinking into it (or floating over a dip).
+   */
+  /** Google Photorealistic 3D Tiles mode: ride the photogrammetry surface. */
+  tileSurface = false;
+  /** Extra things the tile-height probe must ignore (GPS ribbon, etc.). */
+  readonly sampleExclude: object[] = [];
+
+  private sampleTileHeight(lon: number, lat: number): number | undefined {
+    const scene = this.viewer.scene;
+    const h = this.vehicle.heading;
+    const mLat = 1 / 110540;
+    const mLon = 1 / (111320 * Math.cos((lat * Math.PI) / 180));
+    const offsets: [number, number][] = [[0, 0], [1.4, 0], [-1.4, 0], [0, 0.7], [0, -0.7]];
+    const exclude = [this.car, this.beamLeft, this.beamRight, ...this.sampleExclude];
+    const hits: number[] = [];
+    for (const [fwd, side] of offsets) {
+      const e = Math.sin(h) * fwd + Math.cos(h) * side;
+      const n = Math.cos(h) * fwd - Math.sin(h) * side;
+      try {
+        const v = scene.sampleHeight(Cartographic.fromDegrees(lon + e * mLon, lat + n * mLat), exclude as never, 0.2);
+        if (v !== undefined && Number.isFinite(v)) hits.push(v);
+      } catch {
+        // pick pass unavailable this frame
+      }
+    }
+    // Coarse photogrammetry LODs can report heights hundreds of meters off;
+    // keep only probes near the bare-earth terrain reference.
+    this.refreshTerrainRef(lon, lat);
+    const ref = this.terrainRef;
+    const sane = ref === undefined ? hits.filter((v) => v > -450) : hits.filter((v) => v > ref - 25 && v < ref + 60);
+    hits.length = 0;
+    hits.push(...sane);
+    if (hits.length === 0) return ref !== undefined && !this.tileHeightInit ? ref : undefined;
+    hits.sort((a, b) => a - b);
+    // Second-lowest rejects a single probe hitting a hole; the low end rejects
+    // tree canopy and vehicles baked into the photogrammetry.
+    const target = hits[Math.min(1, hits.length - 1)]!;
+    if (!this.tileHeightInit || Math.abs(target - this.height) > 8) {
+      this.tileHeightInit = true;
+      this.camInitialized = false;
+      return target;
+    }
+    const prev = this.height;
+    return prev + Math.max(-1.5, Math.min(0.5, target - prev));
+  }
+  private tileHeightInit = false;
+  private terrainRef: number | undefined;
+  private terrainRefAt = 0;
+  private terrainRefBusy = false;
+
+  /** Bare-earth reference from the terrain provider, refreshed ~1/s in the background. */
+  private refreshTerrainRef(lon: number, lat: number, force = false): Promise<void> | undefined {
+    const now = performance.now();
+    if (this.terrainRefBusy || (!force && now - this.terrainRefAt < 1000)) return undefined;
+    if (this.viewer.terrainProvider instanceof EllipsoidTerrainProvider) return undefined;
+    this.terrainRefBusy = true;
+    this.terrainRefAt = now;
+    return sampleTerrainMostDetailed(this.viewer.terrainProvider, [Cartographic.fromDegrees(lon, lat)])
+      .then((r) => {
+        const h = r[0]?.height;
+        if (h !== undefined && Number.isFinite(h)) this.terrainRef = h;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.terrainRefBusy = false;
+      });
+  }
+
   private sampleHeight(lon: number, lat: number): number | undefined {
+    if (this.tileSurface) return this.sampleTileHeight(lon, lat);
     const carto = Cartographic.fromDegrees(lon, lat);
-    const h = this.viewer.scene.globe.getHeight(carto);
-    return h !== undefined && Number.isFinite(h) ? h : undefined;
+    const g = this.viewer.scene.globe.getHeight(carto);
+    const globe = g !== undefined && Number.isFinite(g) ? g : undefined;
+    const road = this.network?.surfaceHeight(lon, lat, this.height);
+    if (globe === undefined) return road;
+    if (road === undefined) return globe;
+    // Ride the drawn asphalt. Only step up onto the globe for small bumps;
+    // a much higher globe is a coarse LOD that is still refining.
+    return globe > road && globe - road < ROAD_BUMP_TOLERANCE_M ? globe : road;
   }
 
   /**
@@ -401,8 +483,30 @@ export class CarController {
    * building tiles, so the car stays on the road instead of rooftops.
    */
   private async sampleTerrainHeight(lon: number, lat: number): Promise<number> {
-    const sync = this.sampleHeight(lon, lat);
-    if (sync !== undefined) return sync;
+    if (this.tileSurface) {
+      this.tileHeightInit = false;
+      this.terrainRefBusy = false;
+      await this.refreshTerrainRef(lon, lat, true);
+      try {
+        const carto = Cartographic.fromDegrees(lon, lat);
+        const res = await Promise.race([
+          this.viewer.scene.sampleHeightMostDetailed([carto], [this.car] as never, 0.2),
+          new Promise<undefined>((r) => setTimeout(() => r(undefined), 30000)),
+        ]);
+        const v = res?.[0]?.height;
+        const ref = this.terrainRef;
+        if (v !== undefined && Number.isFinite(v) && (ref === undefined || (v > ref - 25 && v < ref + 60))) {
+          this.tileHeightInit = true;
+          return v;
+        }
+      } catch (error) {
+        console.warn("Tile height sample failed", error);
+      }
+      const quick = this.sampleTileHeight(lon, lat);
+      return quick ?? this.terrainRef ?? this.height;
+    }
+    const road = this.network?.surfaceHeight(lon, lat);
+    if (road !== undefined) return road;
     const carto = Cartographic.fromDegrees(lon, lat);
     try {
       const [sampled] = await sampleTerrainMostDetailed(this.viewer.terrainProvider, [
@@ -412,7 +516,7 @@ export class CarController {
     } catch {
       // Custom heightmap providers (Terrarium) may not support this API.
     }
-    return this.height;
+    return this.sampleHeight(lon, lat) ?? this.height;
   }
 
   private isNight(): boolean {
@@ -447,13 +551,35 @@ export class CarController {
     this.bodyOrientation.setValue(Quaternion.clone(this.quat));
 
     const night = this.isNight();
-    if (this.car.model) {
-      this.car.model.lightColor = new ConstantProperty(
-        night ? Color.fromCssColorString("#fff1c8") : Color.WHITE,
-      );
-      this.car.model.silhouetteSize = new ConstantProperty(night ? 3.2 : 2.5);
-    }
+    this.updateWheels();
     this.updateHeadlights(night);
+  }
+
+  private wheelSpin = 0;
+  private lastWheelMs = performance.now();
+  private readonly wheelTrs: Record<string, TranslationRotationScale> = {
+    wheel_fl: new TranslationRotationScale(),
+    wheel_fr: new TranslationRotationScale(),
+    wheel_rl: new TranslationRotationScale(),
+    wheel_rr: new TranslationRotationScale(),
+  };
+  private get wheelTransforms(): Record<string, TranslationRotationScale> {
+    return this.wheelTrs;
+  }
+
+  /** Spin wheels with speed and steer the fronts (node-local frames of car.glb). */
+  private updateWheels(): void {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastWheelMs) / 1000);
+    this.lastWheelMs = now;
+    this.wheelSpin = (this.wheelSpin - (this.vehicle.speed * dt) / WHEEL_RADIUS_M) % (Math.PI * 2);
+    const spin = Quaternion.fromAxisAngle(Cartesian3.UNIT_X, this.wheelSpin, new Quaternion());
+    const steerQ = Quaternion.fromAxisAngle(Cartesian3.UNIT_Z, -this.vehicle.steer, new Quaternion());
+    const front = Quaternion.multiply(steerQ, spin, new Quaternion());
+    Quaternion.clone(front, this.wheelTrs.wheel_fl!.rotation);
+    Quaternion.clone(front, this.wheelTrs.wheel_fr!.rotation);
+    Quaternion.clone(spin, this.wheelTrs.wheel_rl!.rotation);
+    Quaternion.clone(spin, this.wheelTrs.wheel_rr!.rotation);
   }
 
   private updateHeadlights(night: boolean): void {
@@ -554,7 +680,7 @@ export class CarController {
       this.localUp(up),
       this.tmp,
     );
-    const lifted = this.avoidTerrainAndBuildings(dest);
+    const lifted = this.keepCarInSight(this.avoidTerrainAndBuildings(dest));
     this.smoothTo(lifted, dt, false);
 
     const look = this.origin.toEcef(
@@ -608,6 +734,41 @@ export class CarController {
     if (carto.height >= minH) return dest;
     carto.height = minH;
     return Cartesian3.fromRadians(carto.longitude, carto.latitude, carto.height, undefined, this.tmp3);
+  }
+
+  /**
+   * Raise the chase cam until the sight line to the car roof clears the
+   * terrain between them (a crest behind the car used to hide it).
+   */
+  private keepCarInSight(cam: Cartesian3): Cartesian3 {
+    const camCarto = Cartographic.fromCartesian(cam);
+    const carCarto = Cartographic.fromCartesian(this.vehicleEcef());
+    const target = carCarto.height + VEHICLE.heightM;
+    const margin = 0.8;
+    let need = camCarto.height;
+    const probe = new Cartographic();
+    // Probe the near/middle part of the sight line only. Close to the car the
+    // (g - target) error is amplified by 1/(1-t), so terrain LOD noise there
+    // would launch the camera; the hiding crests sit near the camera anyway.
+    for (const t of [0.12, 0.25, 0.4, 0.55, 0.7]) {
+      probe.longitude = camCarto.longitude + (carCarto.longitude - camCarto.longitude) * t;
+      probe.latitude = camCarto.latitude + (carCarto.latitude - camCarto.latitude) * t;
+      const g = this.viewer.scene.globe.getHeight(probe);
+      if (g === undefined || !Number.isFinite(g)) continue;
+      // Sight line height at t must be >= ground + margin.
+      const required = (g + margin - target * t) / (1 - t);
+      if (required > need) need = required;
+    }
+    need = Math.min(need, camCarto.height + MAX_SIGHT_LIFT_M);
+    // Always rebuild into tmp3: vehicleEcef() above reuses this.tmp, which may
+    // be the same object as `cam`.
+    return Cartesian3.fromRadians(
+      camCarto.longitude,
+      camCarto.latitude,
+      Math.max(need, camCarto.height),
+      undefined,
+      this.tmp3,
+    );
   }
 
   private headingPitchFromTo(

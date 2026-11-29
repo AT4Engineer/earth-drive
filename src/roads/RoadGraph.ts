@@ -10,6 +10,9 @@ export type RoadWay = {
   lanes: number;
   maxspeed: number;
   maxspeedDefaulted: boolean;
+  bridge?: number;
+  tunnel?: number;
+  layer?: number;
 };
 
 export type RoadHit = {
@@ -52,6 +55,9 @@ export type GraphFile = {
     lanes: number;
     maxspeed: number;
     maxspeedDefaulted?: boolean;
+    bridge?: number;
+    tunnel?: number;
+    layer?: number;
   }>;
 };
 
@@ -124,6 +130,9 @@ export class RoadGraph implements RoadQuery {
         lanes: raw.lanes,
         maxspeed: raw.maxspeed,
         maxspeedDefaulted: Boolean(raw.maxspeedDefaulted),
+        bridge: raw.bridge ?? 0,
+        tunnel: raw.tunnel ?? 0,
+        layer: raw.layer ?? 0,
       };
       this.ways.push(way);
       for (let i = 0; i < way.nodes.length - 1; i += 1) {

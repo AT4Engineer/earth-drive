@@ -36,19 +36,19 @@ export const CAR_SCALE_AGL_M = 300;
 export const NIGHT_HOURS = { from: 17, until: 7 } as const;
 
 /** glTF +Z forward is entity +X after Cesium's Y-up conversion; yaw so length follows heading. */
-export const SEDAN_HEADING_OFFSET_RAD = -Math.PI / 2;
+export const SEDAN_HEADING_OFFSET_RAD = Math.PI / 2;
 
 export const CHASE_CAM = {
-  backM: 20,
-  upM: 11,
-  lookAheadM: 3,
+  backM: 7.2,
+  upM: 2.3,
+  lookAheadM: 9,
   pitchDegrees: -18,
   /** Lower = more lag / smoother follow. */
   lagPerSec: 2.2,
   headingLagPerSec: 3.2,
-  minClearanceM: 3.2,
-  speedBackGain: 0.22,
-  speedUpGain: 0.08,
+  minClearanceM: 1.3,
+  speedBackGain: 0.06,
+  speedUpGain: 0.015,
 } as const;
 
 

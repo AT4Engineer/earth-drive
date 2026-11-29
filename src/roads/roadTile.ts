@@ -45,6 +45,9 @@ export type RoadTileJson = {
     a?: string;
     r?: string;
     d?: number;
+    b?: number;
+    t?: number;
+    y?: number;
   }>;
 };
 
@@ -117,6 +120,9 @@ export function decodeRoadTile(json: RoadTileJson): GraphFile {
     maxspeedDefaulted: Boolean(w.d),
     name: w.a,
     ref: w.r,
+    bridge: w.b ? 1 : 0,
+    tunnel: w.t ? 1 : 0,
+    layer: w.y ?? 0,
   }));
   return { nodes, ways };
 }

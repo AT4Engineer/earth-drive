@@ -157,7 +157,11 @@ async function captureMilestone3(page, log, gl, args) {
   async function teleportAndWait(id) {
     const ok = await page.evaluate(async (spot) => {
       window.earthDrive.setCameraMode("chase");
-      return window.earthDrive.teleportTo(spot);
+      try {
+        return await window.earthDrive.teleportTo(spot);
+      } catch (error) {
+        return `error: ${error?.message ?? error} ${String(error?.stack ?? "").slice(0, 600)}`;
+      }
     }, id);
     process.stdout.write(`${id} teleport: ${ok}\n`);
     try {
