@@ -4,6 +4,7 @@ import {
   EllipsoidTerrainProvider,
   Color,
   ShadowMode,
+  PolylineGlowMaterialProperty,
   TranslationRotationScale,
   ConstantPositionProperty,
   ConstantProperty,
@@ -66,7 +67,7 @@ const MAX_SIGHT_LIFT_M = 18;
 const ROAD_BUMP_TOLERANCE_M = 2;
 const SEDAN_URI = "/models/car.glb";
 const WHEEL_RADIUS_M = 0.34;
-const BEAM_COLOR = Color.fromCssColorString("#ffe9a0").withAlpha(0.82);
+const BEAM_COLOR = Color.fromCssColorString("#fff1c4").withAlpha(0.32);
 
 function powertrain(speedMps: number): { gear: string; rpm: number } {
   const mph = speedMps * 2.236936;
@@ -528,8 +529,8 @@ export class CarController {
       name,
       polyline: {
         positions: [this.tmp, this.tmp2],
-        width: 24,
-        material: BEAM_COLOR,
+        width: 70,
+        material: new PolylineGlowMaterialProperty({ color: BEAM_COLOR, glowPower: 0.35, taperPower: 0.6 }),
         clampToGround: false,
       },
       show: false,
@@ -588,10 +589,10 @@ export class CarController {
     this.beamRight.show = on;
     if (!on) return;
     const h = this.vehicle.heading;
-    const side = 0.58;
-    const startFwd = 2.25;
-    const endFwd = 22;
-    const startUp = 1.2;
+    const side = 0.7;
+    const startFwd = 2.2;
+    const endFwd = 30;
+    const startUp = 0.68;
     this.setBeam(
       this.beamLeft,
       -side,
@@ -627,9 +628,9 @@ export class CarController {
       this.tmp3,
     );
     const end = this.origin.toEcef(
-      this.vehicle.east + sE * endFwd - cE * side * 0.6,
-      this.vehicle.north + cE * endFwd + sE * side * 0.6,
-      this.localUp(0.95),
+      this.vehicle.east + sE * endFwd - cE * side * 1.9,
+      this.vehicle.north + cE * endFwd + sE * side * 1.9,
+      this.localUp(0.15),
       this.tmp4,
     );
     if (entity.polyline) {

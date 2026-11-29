@@ -145,6 +145,7 @@ export class Graphics {
     const night = this.nightFactor();
     const scene = this.viewer.scene;
     for (const s of this.buildingShaders) s.setUniform("u_night", night);
+    this.tintGoogleTiles(night);
     const wantBloom = night > 0.5 && this.quality !== "low";
     if (wantBloom !== this.nightBloom) {
       this.nightBloom = wantBloom;
@@ -169,22 +170,28 @@ export class Graphics {
    */
   styleGoogleTiles(tileset: Cesium3DTileset): void {
     tileset.shadows = ShadowMode.ENABLED;
-    const shader = new CustomShader({
-      mode: CustomShaderMode.MODIFY_MATERIAL,
-      lightingModel: LightingModel.UNLIT,
-      uniforms: { u_night: { type: UniformType.FLOAT, value: 0 } },
-      fragmentShaderText: `
-        void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-          vec3 c = material.diffuse;
-          float dusk = clamp(u_night * 2.0, 0.0, 1.0) * (1.0 - clamp((u_night - 0.5) * 2.0, 0.0, 1.0));
-          c *= mix(vec3(1.0), vec3(1.08, 0.86, 0.7), dusk * 0.8);
-          c *= mix(1.0, 0.16, u_night);
-          c = mix(c, c * vec3(0.7, 0.8, 1.1), u_night * 0.6);
-          material.diffuse = c;
-        }`,
-    });
-    if (!new URLSearchParams(location.search).has("noshader")) tileset.customShader = shader;
-    this.buildingShaders.push(shader);
+    this.googleTiles = tileset;
+  }
+  private googleTiles?: Cesium3DTileset;
+  private lastTileTint = -1;
+
+  /** Dim/warm the unlit photogrammetry with the real sun (style color multiplies texture). */
+  private tintGoogleTiles(night: number): void {
+    const t = this.googleTiles;
+    if (!t) return;
+    const q = Math.round(night * 20) / 20;
+    if (q === this.lastTileTint) return;
+    this.lastTileTint = q;
+    if (q <= 0) {
+      t.style = undefined;
+      return;
+    }
+    const dusk = Math.min(1, q * 2) * (1 - Math.min(1, Math.max(0, (q - 0.5) * 2)));
+    const k = 1 - 0.82 * q;
+    const r = Math.min(1, k * (1 + 0.08 * dusk));
+    const g = k * (1 - 0.1 * dusk) * (1 - 0.1 * q);
+    const b = Math.min(1, k * (1 - 0.25 * dusk) * (1 + 0.25 * q));
+    t.style = new Cesium3DTileStyle({ color: `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, 1.0)` });
   }
 
   /** Realistic look for Cesium OSM Buildings: facade colors by type, windows, shadows. */
