@@ -3,11 +3,13 @@ Road data from OpenStreetMap, extracted from the Geofabrik Tennessee extract.
 https://www.openstreetmap.org/copyright
 Source: https://download.geofabrik.de/north-america/us/tennessee-latest.osm.pbf
 
-Car model (public/models/car.glb)
-  "Ferrari 458 Italia" by vicent091036, CC BY 4.0
-  (https://creativecommons.org/licenses/by/4.0/), as distributed in the
-  three.js examples (examples/models/gltf/ferrari.glb). Materials retuned
-  (paint, chrome, glass, tires) for Earth Drive.
+Car model (public/models/car-concept.glb)
+  "Car Concept" from the Khronos glTF-Sample-Assets repository,
+  CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), created by
+  Eric Chadwick of Darmstadt Graphics Group GmbH (2024), from a public
+  domain (CC0) model by Unity Fan on Sketchfab. Khronos logos (c) Khronos
+  Group. Glass and paint materials adjusted for Earth Drive.
+  https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept
 
 Photorealistic 3D Tiles
   Google Map Tiles API. Google logo and data attributions are shown on

@@ -1,14 +1,15 @@
 import {
-  ArcType,
   Cartesian3,
   ClassificationType,
   Color,
-  GroundPolylineGeometry,
-  GroundPolylinePrimitive,
+  ColorGeometryInstanceAttribute,
+  CornerType,
+  CorridorGeometry,
+  GroundPrimitive,
+  PerInstanceColorAppearance,
   GeometryInstance,
   Material,
   PolylineCollection,
-  PolylineMaterialAppearance,
   type Viewer,
 } from "cesium";
 import { RoadGraph } from "../roads/RoadGraph";
@@ -159,7 +160,7 @@ export class Gps {
   private steps: Step[] = [];
   private cum: number[] = [];
   private dest?: Pt & { label: string };
-  private ribbon?: GroundPolylinePrimitive;
+  private ribbon?: GroundPrimitive;
   private ribbonFree?: PolylineCollection;
   private offSince = 0;
   private lastReroute = 0;
@@ -325,13 +326,13 @@ export class Gps {
     const positions = this.route.map((p) => Cartesian3.fromDegrees(p.lon, p.lat));
     if (this.googleMode()) {
       // Classified onto the photorealistic tiles (draped on the actual road).
-      this.ribbon = new GroundPolylinePrimitive({
+      // Lane-wide (3.2 m) corridor classified onto the photorealistic tiles.
+      this.ribbon = new GroundPrimitive({
         geometryInstances: new GeometryInstance({
-          geometry: new GroundPolylineGeometry({ positions, width: 3.4, arcType: ArcType.GEODESIC }),
+          geometry: new CorridorGeometry({ positions, width: 3.2, cornerType: CornerType.ROUNDED, granularity: 0.00002 }),
+          attributes: { color: ColorGeometryInstanceAttribute.fromColor(RIBBON.withAlpha(0.85)) },
         }),
-        appearance: new PolylineMaterialAppearance({
-          material: Material.fromType("PolylineGlow", { color: RIBBON.withAlpha(1.0), glowPower: 0.32, taperPower: 1.0 }),
-        }),
+        appearance: new PerInstanceColorAppearance({ flat: true, translucent: true }),
         classificationType: ClassificationType.CESIUM_3D_TILE,
         asynchronous: true,
         allowPicking: false,
