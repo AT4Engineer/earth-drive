@@ -324,21 +324,21 @@ async function loadGoogleTiles(): Promise<boolean> {
       {
         showCreditsOnScreen: true,
         // Only what's in view, at full detail: frustum culling stays on, no
-        // sibling/ancestor/flight preloading, no foveated or dynamic SSE
-        // (both blur street level), and requests keep flowing while driving.
+        // sibling/flight preloading, no foveated or dynamic SSE (both blur
+        // street level), and requests keep flowing while driving.
+        // NOT skipLevelOfDetail: with Google's REPLACE-refined, non-watertight
+        // tiles it renders nothing (black holes / a lone coarse slab) wherever
+        // the desired LOD isn't loaded yet. Plain refinement keeps the parent
+        // tile on screen until its children arrive, so the view is always covered.
         maximumScreenSpaceError: 8,
         cullWithChildrenBounds: true,
         preloadFlightDestinations: false,
         preloadWhenHidden: false,
         loadSiblings: false,
-        skipLevelOfDetail: true,
-        immediatelyLoadDesiredLevelOfDetail: true,
-        skipScreenSpaceErrorFactor: 16,
-        baseScreenSpaceError: 1024,
+        skipLevelOfDetail: false,
         foveatedScreenSpaceError: false,
         dynamicScreenSpaceError: false,
         cullRequestsWhileMoving: false,
-        progressiveResolutionHeightFraction: 0.5,
         cacheBytes: 2048 * 1024 * 1024,
         maximumCacheOverflowBytes: 1024 * 1024 * 1024,
       },
@@ -510,6 +510,21 @@ async function boot(): Promise<void> {
     await enableFreeMap();
   } else {
     await setupDriving();
+  }
+  // ?cam=lat,lon,alt[,headingDeg,pitchDeg]: exact fly-mode camera (bug repro).
+  const camParam = new URLSearchParams(location.search).get("cam");
+  if (camParam) {
+    const [la, lo, al, hd, pt] = camParam.split(",").map(Number);
+    if ([la, lo, al].every((v) => Number.isFinite(v))) {
+      viewer.camera.setView({
+        destination: Cartesian3.fromDegrees(lo!, la!, al!),
+        orientation: {
+          heading: CesiumMath.toRadians(Number.isFinite(hd) ? hd! : 0),
+          pitch: CesiumMath.toRadians(Number.isFinite(pt) ? pt! : -20),
+          roll: 0,
+        },
+      });
+    }
   }
   const cityParam = new URLSearchParams(location.search).get("city");
   if (cityParam) {

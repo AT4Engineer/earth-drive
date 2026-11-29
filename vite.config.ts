@@ -25,5 +25,10 @@ export default defineConfig({
   ],
   server: {
     host: true,
+    // The US road tiles are ~135k files; watching them exhausts inotify and
+    // silently stops HMR from seeing new source files.
+    watch: {
+      ignored: ["**/public/data/roads/**", "**/node_modules/**", "**/pbf/**", "**/us-build-logs/**", "**/screenshots/**"],
+    },
   },
 });
