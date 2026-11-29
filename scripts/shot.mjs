@@ -20,7 +20,7 @@ for (const s of sc.shots) {
     const r = await Promise.race([page.evaluate(s.js), sleep(s.jsTimeout ?? 60000).then(() => "js-timeout")]);
     console.log(s.name, "js:", JSON.stringify(r)?.slice(0, 400));
   } catch (e) { console.log(s.name, "js error", String(e).slice(0, 300)); }
-  try { await page.waitForFunction(() => window.earthDrive.viewer.scene.globe.tilesLoaded, { timeout: s.tilesTimeout ?? 30000 }); } catch {}
+  try { await page.waitForFunction(() => { const E = window.earthDrive; const t = E.googleTileset; return t ? t.tilesLoaded : E.viewer.scene.globe.tilesLoaded; }, { timeout: s.tilesTimeout ?? 30000 }); } catch {}
   await sleep(s.waitMs ?? 4000);
   if (s.after) { try { console.log(s.name, "after:", JSON.stringify(await page.evaluate(s.after))?.slice(0, 600)); } catch (e) { console.log("after err", String(e).slice(0,200)); } }
   if (s.out) await page.screenshot({ path: s.out });

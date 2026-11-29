@@ -4,6 +4,7 @@ import { addRoadOverlay, type RoadOverlayHandle } from "./RoadOverlay";
 import {
   ROAD_TILE_Z,
   decodeRoadTile,
+  lonLatToTile,
   manifestHasTile,
   parseTileKey,
   tileKey,
@@ -250,6 +251,36 @@ export class RoadNetwork implements RoadQuery {
     } finally {
       this.inflight.delete(key);
     }
+  }
+
+  /** Graphs for every manifest tile in a lon/lat box (GPS corridor), capped. */
+  async graphsForBBox(west: number, south: number, east: number, north: number, maxTiles = 49): Promise<RoadGraph[]> {
+    const a = lonLatToTile(west, north, this.z);
+    const b = lonLatToTile(east, south, this.z);
+    const keys: string[] = [];
+    for (let y = a.y; y <= b.y; y += 1) {
+      for (let x = a.x; x <= b.x; x += 1) {
+        if (this.manifest && !manifestHasTile(this.manifest, x, y)) continue;
+        keys.push(tileKey(this.z, x, y));
+      }
+    }
+    if (keys.length > maxTiles) throw new Error(`Route corridor needs ${keys.length} road tiles (max ${maxTiles}); pick a closer destination.`);
+    const out: RoadGraph[] = [];
+    const queue = [...keys];
+    const worker = async () => {
+      while (queue.length) {
+        const key = queue.shift()!;
+        const entry = await this.ensureTile(key, false);
+        if (entry) out.push(entry.graph);
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return out;
+  }
+
+  /** Graphs currently in memory (minimap). */
+  loadedGraphs(): RoadGraph[] {
+    return [...this.cache.values()].map((e) => e.graph);
   }
 
   /** Google 3D Tiles already show real asphalt and paint; skip our meshes. */

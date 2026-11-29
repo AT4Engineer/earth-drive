@@ -40,6 +40,8 @@ import {
 } from "./freeMap/terrariumTerrain";
 import { Hud } from "./hud/Hud";
 import { Graphics } from "./graphics/Graphics";
+import { Gps } from "./gps/Gps";
+import { DriveHud } from "./hud/DriveHud";
 import { isGoogleRoadsEnabled } from "./roads/googleRoutes";
 import { addRoadOverlay } from "./roads/RoadOverlay";
 import { RoadNetwork } from "./roads/RoadNetwork";
@@ -88,6 +90,7 @@ export type EarthDriveApi = {
   graphics?: Graphics;
   googleTileset?: Cesium3DTileset;
   car?: CarController;
+  gps?: Gps;
 };
 
 declare global {
@@ -264,6 +267,7 @@ let ionBuildingsLoaded = false;
 let imageryControls: ImageryToggle | undefined;
 let roadNetwork: RoadNetwork | undefined;
 let googleTileset: Cesium3DTileset | undefined;
+let gps: Gps | undefined;
 
 async function loadGoogleTiles(): Promise<boolean> {
   if (!apiKey) return false;
@@ -416,6 +420,8 @@ async function setupDriving(): Promise<void> {
       console.info("Road streaming ready.", network.getStats());
       car = new CarController(viewer, fly, hud, network, network);
       if (mapMode === "google") car.tileSurface = true;
+      gps = new Gps(viewer, network, car, () => mapMode === "google");
+      new DriveHud(car, network, gps, () => JulianDate.toDate(viewer.clock.currentTime));
     } else {
       const graph = await RoadGraph.load("/data/kingsport-roads.json");
       const overlay = await addRoadOverlay(viewer, graph);
@@ -551,6 +557,9 @@ window.earthDrive = {
   getTileStats: () => roadNetwork?.getStats(),
   getTileEvents: () => roadNetwork?.events ?? [],
   graphics,
+  get gps() {
+    return gps;
+  },
   get car() {
     return car;
   },

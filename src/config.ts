@@ -39,8 +39,8 @@ export const NIGHT_HOURS = { from: 17, until: 7 } as const;
 export const SEDAN_HEADING_OFFSET_RAD = Math.PI / 2;
 
 export const CHASE_CAM = {
-  backM: 7.2,
-  upM: 2.3,
+  backM: 8.2,
+  upM: 2.5,
   lookAheadM: 9,
   pitchDegrees: -18,
   /** Lower = more lag / smoother follow. */
