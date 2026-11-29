@@ -274,8 +274,8 @@ export class Gps {
       if (a < 0 || b < 0) { this.msg("No roads near there."); return false; }
       const r = g.astar(a, b);
       if (!r) { this.msg("No drivable route found."); return false; }
-      this.route = r.path.map((i) => ({ lon: g.lon[i]!, lat: g.lat[i]! }));
-      this.names = r.names;
+      this.route = [from, ...r.path.map((i) => ({ lon: g.lon[i]!, lat: g.lat[i]! }))];
+      this.names = [r.names[0] ?? "", ...r.names];
       this.cum = [0];
       for (let i = 1; i < this.route.length; i += 1) this.cum.push(this.cum[i - 1]! + dist(this.route[i - 1]!, this.route[i]!));
       this.buildSteps();

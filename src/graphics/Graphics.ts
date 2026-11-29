@@ -75,6 +75,8 @@ export class Graphics {
         name: "ed_grade",
         fragmentShader: `
           uniform sampler2D colorTexture;
+          uniform float u_night;
+          uniform float u_golden;
           in vec2 v_textureCoordinates;
           void main() {
             vec4 c = texture(colorTexture, v_textureCoordinates);
@@ -83,10 +85,19 @@ export class Graphics {
             col = mix(vec3(l), col, 1.12);
             col = (col - 0.5) * 1.06 + 0.5;
             col *= vec3(1.02, 1.0, 0.97);
+            // Golden hour warmth and night darkening (photogrammetry has baked daylight).
+            float warm = u_golden * (1.0 - u_night);
+            col = mix(col, col * vec3(1.16, 0.96, 0.74), warm * 0.8);
+            float keep = smoothstep(0.82, 0.98, l);
+            col = mix(col, col * mix(vec3(0.2, 0.23, 0.32), vec3(1.0), keep), u_night);
             vec2 d = v_textureCoordinates - 0.5;
             col *= 1.0 - dot(d, d) * 0.45;
             out_FragColor = vec4(clamp(col, 0.0, 1.0), c.a);
           }`,
+        uniforms: {
+          u_night: () => this.nightNow,
+          u_golden: () => Math.min(1, Math.max(0, (0.25 - this.sunElev) / 0.22)),
+        },
       }),
     );
     this.apply();
@@ -144,9 +155,10 @@ export class Graphics {
 
   private tick(): void {
     const night = this.nightFactor();
+    this.nightNow = night;
     const scene = this.viewer.scene;
     for (const s of this.buildingShaders) s.setUniform("u_night", night);
-    this.tintGoogleTiles(night);
+    if (this.googleTiles && this.googleTiles.style) this.googleTiles.style = undefined;
     const wantBloom = night > 0.5 && this.quality !== "low";
     if (wantBloom !== this.nightBloom) {
       this.nightBloom = wantBloom;
@@ -174,11 +186,12 @@ export class Graphics {
     this.googleTiles = tileset;
   }
   private googleTiles?: Cesium3DTileset;
+  nightNow = 0;
   sunElev = 1;
   private lastTileTint = -1;
 
   /** Dim/warm the unlit photogrammetry with the real sun (style color multiplies texture). */
-  private tintGoogleTiles(night: number): void {
+  tintGoogleTiles(night: number): void {
     const t = this.googleTiles;
     if (!t) return;
     // Golden hour: sun below ~14 degrees warms and softens the baked daylight.
