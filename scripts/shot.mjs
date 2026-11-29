@@ -23,7 +23,7 @@ for (const s of sc.shots) {
   try { await page.waitForFunction(() => { const E = window.earthDrive; const t = E.googleTileset; return t ? t.tilesLoaded : E.viewer.scene.globe.tilesLoaded; }, { timeout: s.tilesTimeout ?? 30000 }); } catch {}
   await sleep(s.waitMs ?? 4000);
   if (s.after) { try { console.log(s.name, "after:", JSON.stringify(await page.evaluate(s.after))?.slice(0, 600)); } catch (e) { console.log("after err", String(e).slice(0,200)); } }
-  if (s.out) await page.screenshot({ path: s.out });
+  if (s.out) { try { await page.screenshot({ path: s.out, timeout: 120000 }); } catch (e) { console.log(s.name, 'screenshot failed', String(e).slice(0, 120)); } }
   console.log(s.name, "done", Date.now() - t0, "ms");
 }
 console.log("GOOGLE responses:", JSON.stringify(gstat));

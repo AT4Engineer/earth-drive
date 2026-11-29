@@ -138,6 +138,7 @@ export class Graphics {
     const up = scene.globe.ellipsoid.geodeticSurfaceNormal(cam, new Cartesian3());
     const toSun = Cartesian3.normalize(Cartesian3.subtract(sunFixed, cam, new Cartesian3()), new Cartesian3());
     const elev = Cartesian3.dot(up, toSun); // sin(sun elevation)
+    this.sunElev = elev;
     return Math.min(1, Math.max(0, (0.05 - elev) / 0.15));
   }
 
@@ -173,24 +174,29 @@ export class Graphics {
     this.googleTiles = tileset;
   }
   private googleTiles?: Cesium3DTileset;
+  sunElev = 1;
   private lastTileTint = -1;
 
   /** Dim/warm the unlit photogrammetry with the real sun (style color multiplies texture). */
   private tintGoogleTiles(night: number): void {
     const t = this.googleTiles;
     if (!t) return;
+    // Golden hour: sun below ~14 degrees warms and softens the baked daylight.
+    const golden = Math.min(1, Math.max(0, (0.25 - this.sunElev) / 0.22));
     const q = Math.round(night * 20) / 20;
-    if (q === this.lastTileTint) return;
-    this.lastTileTint = q;
-    if (q <= 0) {
+    const gq = Math.round(golden * 20) / 20;
+    const key = q * 100 + gq;
+    if (key === this.lastTileTint) return;
+    this.lastTileTint = key;
+    if (q <= 0 && gq <= 0) {
       t.style = undefined;
       return;
     }
-    const dusk = Math.min(1, q * 2) * (1 - Math.min(1, Math.max(0, (q - 0.5) * 2)));
-    const k = 1 - 0.82 * q;
-    const r = Math.min(1, k * (1 + 0.08 * dusk));
-    const g = k * (1 - 0.1 * dusk) * (1 - 0.1 * q);
-    const b = Math.min(1, k * (1 - 0.25 * dusk) * (1 + 0.25 * q));
+    const dusk = Math.max(gq * (1 - q), Math.min(1, q * 2) * (1 - Math.min(1, Math.max(0, (q - 0.5) * 2))));
+    const k = (1 - 0.82 * q) * (1 - 0.12 * gq);
+    const r = Math.min(1, k * (1 + 0.1 * dusk));
+    const g = k * (1 - 0.14 * dusk) * (1 - 0.1 * q);
+    const b = Math.min(1, k * (1 - 0.32 * dusk) * (1 + 0.25 * q));
     t.style = new Cesium3DTileStyle({ color: `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, 1.0)` });
   }
 
