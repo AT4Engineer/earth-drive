@@ -560,11 +560,20 @@ async function teleportToCity(c: City): Promise<boolean> {
   try {
     gps?.clear();
     car.exitCar();
-    viewer.camera.setView({
-      destination: Cartesian3.fromDegrees(c.lon, c.lat, 600),
-      orientation: { heading: 0, pitch: CesiumMath.toRadians(-60), roll: 0 },
+    // Smooth Google-Earth style arc (up, over, down) while roads stream in.
+    menu?.setLoading(undefined);
+    const arrived = new Promise<void>((resolve) => {
+      viewer.camera.flyTo({
+        destination: Cartesian3.fromDegrees(c.lon, c.lat, 900),
+        orientation: { heading: 0, pitch: CesiumMath.toRadians(-50), roll: 0 },
+        duration: 4,
+        complete: () => resolve(),
+        cancel: () => resolve(),
+      });
     });
-    if (roadNetwork) await roadNetwork.setCenter(c.lon, c.lat, true);
+    const roads = roadNetwork ? roadNetwork.setCenter(c.lon, c.lat, true) : Promise.resolve();
+    await Promise.all([arrived, roads]);
+    menu?.setLoading(`Loading ${c.name}, ${c.state}…`);
     await waitForTiles(20000);
     let ok = await car.enterCar({ longitude: c.lon, latitude: c.lat, speedMps: 0, searchRadiusM: 800 });
     if (ok) {

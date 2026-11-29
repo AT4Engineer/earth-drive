@@ -1,4 +1,10 @@
 import {
+  BoundingSphere,
+  CameraEventType,
+  HeadingPitchRange,
+  KeyboardEventModifier,
+  ScreenSpaceEventHandler,
+  ScreenSpaceEventType,
   Cartesian2,
   PerspectiveFrustum,
   Cartesian3,
@@ -49,12 +55,43 @@ export class FlyController {
     this.canvas = viewer.scene.canvas;
 
     const ssc = viewer.scene.screenSpaceCameraController;
-    ssc.enableRotate = false;
-    ssc.enableTranslate = false;
-    ssc.enableZoom = false;
-    ssc.enableTilt = false;
-    ssc.enableLook = false;
-    ssc.enableCollisionDetection = false;
+    if (this.globeNav) {
+      // Google-Earth style: left-drag grabs/spins the earth (inertia),
+      // right-drag or Ctrl-drag tilts/rotates around the picked point,
+      // wheel/pinch zooms toward the cursor with momentum.
+      ssc.enableRotate = true;
+      ssc.enableTranslate = true;
+      ssc.enableZoom = true;
+      ssc.enableTilt = true;
+      ssc.enableLook = false;
+      ssc.enableCollisionDetection = true;
+      ssc.minimumZoomDistance = 5;
+      ssc.zoomEventTypes = [CameraEventType.WHEEL, CameraEventType.PINCH];
+      ssc.tiltEventTypes = [
+        CameraEventType.RIGHT_DRAG,
+        CameraEventType.MIDDLE_DRAG,
+        CameraEventType.PINCH,
+        { eventType: CameraEventType.LEFT_DRAG, modifier: KeyboardEventModifier.CTRL },
+        { eventType: CameraEventType.RIGHT_DRAG, modifier: KeyboardEventModifier.CTRL },
+      ];
+      ssc.inertiaSpin = 0.9;
+      ssc.inertiaTranslate = 0.9;
+      ssc.inertiaZoom = 0.8;
+      // Double-click flies to the point (replace the viewer's entity-tracking default).
+      viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+      this.clickHandler = new ScreenSpaceEventHandler(viewer.scene.canvas);
+      this.clickHandler.setInputAction((e: { position: Cartesian2 }) => {
+        if (!this.enabled) return;
+        this.flyToPixel(e.position);
+      }, ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+    } else {
+      ssc.enableRotate = false;
+      ssc.enableTranslate = false;
+      ssc.enableZoom = false;
+      ssc.enableTilt = false;
+      ssc.enableLook = false;
+      ssc.enableCollisionDetection = false;
+    }
 
     this.onKeyDown = this.onKeyDown.bind(this);
     this.onKeyUp = this.onKeyUp.bind(this);
@@ -76,8 +113,37 @@ export class FlyController {
     this.removeTick = viewer.clock.onTick.addEventListener(this.onTick);
   }
 
+  /** Google-Earth globe navigation (default); `?freefly` restores drag-look + wheel zoom. */
+  readonly globeNav = !new URLSearchParams(location.search).has("freefly");
+  private clickHandler: ScreenSpaceEventHandler | undefined;
+
+  private flyToPixel(px: Cartesian2): void {
+    this.setZoomTarget(px.x, px.y);
+    const cam = this.viewer.camera;
+    const dist = Cartesian3.distance(cam.positionWC, this.zoomTarget);
+    this.viewer.camera.flyToBoundingSphere(new BoundingSphere(Cartesian3.clone(this.zoomTarget), 0), {
+      offset: new HeadingPitchRange(cam.heading, CesiumMath.toRadians(-35), Math.max(120, dist * 0.35)),
+      duration: 1.2,
+    });
+  }
+
+  /** N = north up, R = reset tilt (top-down), both keep the camera position. */
+  private resetView(north: boolean): void {
+    const cam = this.viewer.camera;
+    cam.flyTo({
+      destination: Cartesian3.clone(cam.positionWC),
+      orientation: {
+        heading: north ? 0 : cam.heading,
+        pitch: north ? cam.pitch : -CesiumMath.PI_OVER_TWO,
+        roll: 0,
+      },
+      duration: 0.6,
+    });
+  }
+
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
+    this.viewer.scene.screenSpaceCameraController.enableInputs = enabled;
     if (!enabled) {
       this.keys.clear();
       this.stopLooking();
@@ -141,6 +207,12 @@ export class FlyController {
 
   private onKeyDown(event: KeyboardEvent): void {
     if (!this.enabled) return;
+    const t = document.activeElement;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) return;
+    if ((event.code === "KeyN" || event.code === "KeyR") && !event.repeat && !event.ctrlKey && !event.metaKey) {
+      this.resetView(event.code === "KeyN");
+      return;
+    }
     if (event.repeat) {
       if (MOVE_CODES.has(event.code)) event.preventDefault();
       return;
@@ -161,7 +233,7 @@ export class FlyController {
   }
 
   private onPointerDown(event: PointerEvent): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.globeNav) return;
     if (event.button !== 0) return;
     this.looking = true;
     this.lastX = event.clientX;
@@ -205,6 +277,7 @@ export class FlyController {
 
   private onWheel(event: WheelEvent): void {
     if (!this.enabled) return;
+    if (this.globeNav && !event.altKey) return; // Cesium's controller zooms (with momentum)
     event.preventDefault();
     const notches =
       event.deltaMode === WheelEvent.DOM_DELTA_LINE
@@ -312,6 +385,19 @@ export class FlyController {
     }
   }
 
+  /** Never below the tiles/globe (the controller's own collision only knows the globe). */
+  private clampAboveGround(): void {
+    const agl = this.heightAboveGround();
+    if (agl >= 2) return;
+    const camera = this.viewer.camera;
+    const c = camera.positionCartographic;
+    camera.setView({
+      destination: Cartesian3.fromRadians(c.longitude, c.latitude, c.height + (2 - agl), undefined, this.zoomScratch),
+      orientation: { heading: camera.heading, pitch: camera.pitch, roll: 0 },
+    });
+    this.groundFrame = 14;
+  }
+
   /** Hold Z: binocular zoom (narrow FOV), eased back on release. */
   private applyFov(dt: number): void {
     const f = this.viewer.camera.frustum;
@@ -346,6 +432,7 @@ export class FlyController {
 
     this.applyZoom(dt);
     this.applyFov(dt);
+    this.clampAboveGround();
     const camera = this.viewer.camera;
     const boosting = this.isBoosting();
     // Speed scales with height above ground: max(20, 0.5 * AGL) m/s, times
