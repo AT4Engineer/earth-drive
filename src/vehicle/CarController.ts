@@ -418,6 +418,9 @@ export class CarController {
   tileSurface = false;
   /** Extra things the tile-height probe must ignore (GPS ribbon, etc.). */
   readonly sampleExclude: object[] = [];
+  /** Ground height (ellipsoid m) where the tile probe misses, e.g. inside the
+   * Kingsport detail layer's hole in the Google mesh. */
+  groundFallback: ((lon: number, lat: number) => number | undefined) | undefined;
 
   private static readonly PROBES: readonly (readonly [number, number])[] = [
     [0, 0], [1.35, 0.8], [1.35, -0.8], [-1.35, 0.8], [-1.35, -0.8],
@@ -468,6 +471,9 @@ export class CarController {
       } catch {
         v = undefined;
       }
+      if ((v === undefined || !Number.isFinite(v)) && this.groundFallback) {
+        v = this.groundFallback(CesiumMath.toDegrees(this.probeCarto.longitude), CesiumMath.toDegrees(this.probeCarto.latitude));
+      }
       if (v === undefined || !Number.isFinite(v)) continue;
       // Coarse LODs can be hundreds of meters off: stay near bare earth.
       if (ref !== undefined ? v < ref - 25 || v > ref + 60 : v < -450) continue;
@@ -481,6 +487,8 @@ export class CarController {
     const floor = ref !== undefined ? ref - 4 : Number.NEGATIVE_INFINITY;
     if (n === 0) {
       this.vz = 0;
+      const fb0 = this.groundFallback?.(lon, lat);
+      if (fb0 !== undefined && Number.isFinite(fb0)) return fb0;
       if (!init) return ref;
       return Math.max(prev, floor);
     }
@@ -494,6 +502,10 @@ export class CarController {
       if (Number.isFinite(hits[0]!)) ground = Math.max(ground, hits[0]!);
     }
     ground = Math.max(ground, floor);
+    // Inside the Kingsport detail layer's hole the deck is the real surface:
+    // never sit below it (a stray hit under the clipped mesh, or a bad spawn).
+    const fb = this.groundFallback?.(lon, lat);
+    if (fb !== undefined && Number.isFinite(fb) && fb > ground + 0.5) ground = fb;
     if (!init || Math.abs(ground - prev) > 8) {
       this.tileHeightInit = true;
       this.camInitialized = false;

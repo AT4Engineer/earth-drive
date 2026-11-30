@@ -45,6 +45,7 @@ import { DriveHud } from "./hud/DriveHud";
 import { TeleportMenu } from "./teleport/TeleportMenu";
 import { CityLabels } from "./teleport/CityLabels";
 import { Compass } from "./hud/Compass";
+import { KingsportDetail } from "./kingsport/DetailLayer";
 import { findCity, type City } from "./teleport/cities";
 import { isGoogleRoadsEnabled } from "./roads/googleRoutes";
 import { addRoadOverlay } from "./roads/RoadOverlay";
@@ -95,6 +96,7 @@ export type EarthDriveApi = {
   googleTileset?: Cesium3DTileset;
   car?: CarController;
   teleportToCity?: (name: string) => Promise<boolean>;
+  kingsport?: unknown;
   tileDirStats?: { ahead: number; behind: number; side: number };
   gps?: Gps;
 };
@@ -500,6 +502,25 @@ async function setupDriving(): Promise<void> {
     const labels = new CityLabels(viewer);
     const drivingNow = () => Boolean(car?.driving);
     new Compass(viewer, drivingNow);
+    // Kingsport street-level detail layer (K toggles, ?kdetail=0 starts off).
+    if (mapMode === "google") {
+      kingsport = new KingsportDetail(
+        viewer,
+        () => {
+          const st = car?.getState();
+          if (st?.driving) return { lon: st.longitude, lat: st.latitude, street: true };
+          const c = viewer.camera.positionCartographic;
+          return { lon: CesiumMath.toDegrees(c.longitude), lat: CesiumMath.toDegrees(c.latitude), street: c.height < 900 };
+        },
+        () => graphics.nightFactor(),
+        () => (car ? [(car as unknown as { car: object }).car] : []),
+        () => googleTileset,
+      );
+      if (car) {
+        const k = kingsport;
+        (car as unknown as { groundFallback?: (lon: number, lat: number) => number | undefined }).groundFallback = (lon, lat) => k.groundHeightAt(lon, lat);
+      }
+    }
     viewer.scene.preRender.addEventListener(() => labels.setVisible(!drivingNow()));
     if (isGoogleRoadsEnabled()) {
       console.info("Google Roads/Routes key is present but that path is stubbed; using the OSM road tiles.");
@@ -545,6 +566,7 @@ async function boot(): Promise<void> {
 }
 
 let teleportMenu: TeleportMenu | undefined;
+let kingsport: KingsportDetail | undefined;
 
 function sleepMs(ms: number): Promise<void> {
   return new Promise((r) => window.setTimeout(r, ms));
@@ -716,6 +738,9 @@ window.earthDrive = {
   ionBuildingsLoaded,
   setLocalTime,
   teleportTo,
+  get kingsport() {
+    return kingsport;
+  },
   teleportToCity: (name: string) => {
     const c = findCity(name);
     return c ? teleportToCity(c) : Promise.resolve(false);

@@ -65,7 +65,7 @@ export class Hud {
       </dl>
       <p class="hud__hint" data-hud="hint">
         drag spin · right-drag tilt · dbl-click fly · N north · R top-down · WASD fly<br />
-        Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics
+        Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics · K Kingsport detail
       </p>
       <div class="speed-sign" data-hud="sign" hidden>
         <div class="speed-sign__label">SPEED LIMIT</div>
@@ -104,8 +104,8 @@ export class Hud {
     this.hintEl.innerHTML = this.driving
       ? "WASD / arrows drive · Space handbrake<br />C camera · F exit car · M imagery"
       : enabled
-        ? "drag spin · right-drag tilt · dbl-click fly · N north · R top-down · WASD fly<br />Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics · M imagery"
-        : "drag spin · right-drag tilt · dbl-click fly · N north · R top-down · WASD fly<br />Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics";
+        ? "drag spin · right-drag tilt · dbl-click fly · N north · R top-down · WASD fly<br />Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics · K Kingsport detail · M imagery"
+        : "drag spin · right-drag tilt · dbl-click fly · N north · R top-down · WASD fly<br />Shift 10× · Shift+Option 50× · scroll/pinch zoom · hold Z binoculars · F car · T teleport · O graphics · K Kingsport detail";
   }
 
   setDriving(driving: boolean): void {
